@@ -20,11 +20,28 @@ jobs:
         with:
           channel: 'stable'
 
-      - run: chmod +x android/gradlew
-      - run: flutter pub get
-      - run: flutter build apk --release
+      - name: Backup Manifest and Refresh Android Project
+        run: |
+          cp android/app/src/main/AndroidManifest.xml /tmp/AndroidManifest.xml || true
+          rm -rf android
+          flutter create . --platforms=android
+          cp /tmp/AndroidManifest.xml android/app/src/main/AndroidManifest.xml || true
 
-      - uses: actions/upload-artifact@v4
+      - name: Build APK and Capture Full Log
+        run: |
+          flutter pub get
+          flutter build apk --release --verbose > build_log.txt 2>&1 || (tail -n 60 build_log.txt && exit 1)
+
+      - name: Upload APK
+        if: success()
+        uses: actions/upload-artifact@v4
         with:
           name: fajr-smart-alarm-apk
           path: build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Upload Failure Log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-error-log
+          path: build_log.txt
