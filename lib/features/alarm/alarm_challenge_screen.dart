@@ -1,0 +1,218 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:intl/intl.dart';
+import 'package:provider/provider.dart';
+
+import '../../models/alarm_payload.dart';
+import '../../models/app_settings.dart';
+import '../../services/alarm_session.dart';
+import '../../state/app_controller.dart';
+import '../../theme/app_theme.dart';
+import 'emergency_bypass.dart';
+import 'qr_challenge.dart';
+import 'step_challenge.dart';
+
+class AlarmChallengeScreen extends StatefulWidget {
+  const AlarmChallengeScreen({super.key});
+
+  @override
+  State<AlarmChallengeScreen> createState() => _AlarmChallengeScreenState();
+}
+
+class _AlarmChallengeScreenState extends State<AlarmChallengeScreen> {
+  bool _finishing = false;
+
+  Future<void> _finish({
+    required String kind,
+    required String messageAr,
+    String? reason,
+  }) async {
+    if (_finishing) return;
+    setState(() => _finishing = true);
+    final session = context.read<AlarmSession>();
+    final stopped = await session.stopActive(
+      kind: kind,
+      messageAr: messageAr,
+      reason: reason,
+    );
+    if (!mounted) return;
+    if (!stopped) {
+      setState(() => _finishing = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تعذّر إيقاف المنبّه. حاول مرة أخرى.')),
+      );
+    }
+  }
+
+  void _solveSteps() {
+    unawaited(
+      _finish(
+        kind: 'challenge_completed',
+        messageAr: 'تم إكمال تحدّي الخطوات وإيقاف المنبّه.',
+      ),
+    );
+  }
+
+  void _fallbackSteps() {
+    unawaited(
+      _finish(
+        kind: 'sensor_fallback',
+        messageAr:
+            'تمت المتابعة بأمان لأن مستشعر الخطوات أو صلاحيته غير متاحة.',
+      ),
+    );
+  }
+
+  void _solveQr() {
+    unawaited(
+      _finish(
+        kind: 'challenge_completed',
+        messageAr: 'تم مسح رمز QR المطابق وإيقاف المنبّه.',
+      ),
+    );
+  }
+
+  void _fallbackQr() {
+    unawaited(
+      _finish(
+        kind: 'camera_fallback',
+        messageAr:
+            'تمت المتابعة بأمان لأن الكاميرا أو الرمز المستهدف غير متاح.',
+      ),
+    );
+  }
+
+  Future<void> _bypass(String reason) async {
+    await _finish(
+      kind: 'emergency_bypass',
+      messageAr: 'تم إيقاف المنبّه عبر خيار العذر بعد ضغط مطوّل وتأكيد السبب.',
+      reason: reason,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final alarm = context.watch<AlarmSession>().activeAlarm;
+    if (alarm == null) return const SizedBox.shrink();
+    final settings = context.watch<AppController>().settings;
+    final payload = AlarmPayload.fromAlarm(alarm, settings);
+
+    return PopScope(
+      canPop: false,
+      child: Scaffold(
+        body: Container(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0xFF0B3F3A), Color(0xFF155E55)],
+            ),
+          ),
+          child: SafeArea(
+            child: Stack(
+              children: [
+                Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
+                      child: Column(
+                        children: [
+                          Container(
+                            width: 62,
+                            height: 62,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.13),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              Icons.alarm_rounded,
+                              color: Colors.white,
+                              size: 32,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          const Text(
+                            'حان وقت الفجر',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 26,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '${DateFormat('HH:mm', 'ar').format(payload.scheduledFor)} · ${payload.cityLabel}',
+                            style: const TextStyle(color: Color(0xFFCFE6DF)),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: Container(
+                        width: double.infinity,
+                        decoration: const BoxDecoration(
+                          color: AppTheme.cream,
+                          borderRadius: BorderRadius.vertical(
+                            top: Radius.circular(30),
+                          ),
+                        ),
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.fromLTRB(18, 20, 18, 18),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(
+                                payload.challengeType == ChallengeType.steps
+                                    ? 'اخرج من السرير وأكمل الخطوات'
+                                    : 'امسح الرمز لإيقاف المنبّه',
+                                textAlign: TextAlign.center,
+                                style: Theme.of(context).textTheme.titleLarge,
+                              ),
+                              const SizedBox(height: 14),
+                              if (payload.challengeType == ChallengeType.steps)
+                                StepChallenge(
+                                  targetSteps: payload.targetSteps,
+                                  onSolved: _solveSteps,
+                                  onFallback: _fallbackSteps,
+                                )
+                              else
+                                QrChallenge(
+                                  targetPayload: payload.qrPayload,
+                                  onSolved: _solveQr,
+                                  onFallback: _fallbackQr,
+                                ),
+                              const SizedBox(height: 16),
+                              EmergencyBypass(onConfirmed: _bypass),
+                              const SizedBox(height: 10),
+                              const Text(
+                                'لا يوجد زر غفوة. خيار العذر مقصود لحالة طارئة فقط، ويحتاج ضغطاً مطوّلاً وتأكيد السبب.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: AppTheme.muted,
+                                  fontSize: 12,
+                                  height: 1.5,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (_finishing)
+                  const Positioned.fill(
+                    child: ColoredBox(
+                      color: Colors.black38,
+                      child: Center(child: CircularProgressIndicator()),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
