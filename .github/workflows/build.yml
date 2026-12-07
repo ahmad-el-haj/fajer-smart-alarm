@@ -22,10 +22,9 @@ jobs:
 
       - run: chmod +x android/gradlew
       - run: flutter pub get
-      - run: flutter build apk --release --info || flutter build apk --debug --info
+      - run: flutter build apk --release
 
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
           name: fajr-smart-alarm-apk
-          path: build/app/outputs/flutter-apk/*.apk
+          path: build/app/outputs/flutter-apk/app-release.apk
