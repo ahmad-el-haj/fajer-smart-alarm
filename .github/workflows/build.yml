@@ -32,6 +32,7 @@ jobs:
           set -euo pipefail
 
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
 
@@ -52,6 +53,20 @@ jobs:
 
           "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --version
 
+      - name: Inspect available Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "Checking available Android SDK packages..."
+
+          sdkmanager --list --channel=3 > "$RUNNER_TEMP/sdk-packages.txt"
+
+          grep -E "platforms;android-37|build-tools;36.0.0|ndk;28.2.13676358" \
+            "$RUNNER_TEMP/sdk-packages.txt" || true
+
+          echo "SDK package inspection completed."
+
       - name: Install Android SDK packages
         shell: bash
         run: |
@@ -59,7 +74,7 @@ jobs:
 
           yes | sdkmanager --licenses > /dev/null || true
 
-          sdkmanager --install \
+          sdkmanager --channel=3 --install \
             "platforms;android-37" \
             "build-tools;36.0.0" \
             "platform-tools" \
@@ -94,8 +109,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
           APK="build/app/outputs/flutter-apk/app-release.apk"
+
           test -s "$APK"
+
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$APK"
 
       - name: Upload APK
