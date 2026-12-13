@@ -1,3 +1,4 @@
+
 name: Build Android release APK
 
 on:
@@ -10,11 +11,14 @@ jobs:
   android-release:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    env:
-      GRADLE_USER_HOME: ${{ runner.temp }}/fajr-gradle
-      PUB_CACHE: ${{ runner.temp }}/fajr-pub-cache
+
     steps:
       - uses: actions/checkout@v4
+
+      - name: Configure build cache directories
+        run: |
+          echo "GRADLE_USER_HOME=$RUNNER_TEMP/fajr-gradle" >> "$GITHUB_ENV"
+          echo "PUB_CACHE=$RUNNER_TEMP/fajr-pub-cache" >> "$GITHUB_ENV"
 
       - uses: actions/setup-java@v4
         with:
