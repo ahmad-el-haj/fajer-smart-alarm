@@ -1,47 +1,56 @@
-name: Build Fajr APK
+name: Build Android release APK
 
 on:
-  push:
-    branches: [ "main" ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  build:
-    runs-on: ubuntu-latest
+  android-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GRADLE_USER_HOME: ${{ runner.temp }}/fajr-gradle
+      PUB_CACHE: ${{ runner.temp }}/fajr-pub-cache
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: sdkmanager 'platforms;android-37' 'build-tools;36.0.0' 'platform-tools' 'ndk;28.2.13676358'
 
       - uses: subosito/flutter-action@v2
         with:
-          channel: 'stable'
+          channel: stable
+          flutter-version: '3.50.2'
+          cache: false
 
-      - name: Backup Manifest and Refresh Android Project
+      - name: Resolve and validate Flutter project
         run: |
-          cp android/app/src/main/AndroidManifest.xml /tmp/AndroidManifest.xml || true
-          rm -rf android
-          flutter create . --platforms=android
-          cp /tmp/AndroidManifest.xml android/app/src/main/AndroidManifest.xml || true
+          flutter --version
+          java -version
+          flutter pub get --enforce-lockfile
+          flutter analyze --no-pub
+          flutter test --no-pub
 
-      - name: Build APK and Capture Full Log
+      - name: Build release APK
+        run: flutter build apk --release --no-pub
+
+      - name: Verify APK signature
         run: |
-          flutter pub get
-          flutter build apk --release --verbose > build_log.txt 2>&1 || (tail -n 60 build_log.txt && exit 1)
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          test -s "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
 
-      - name: Upload APK
-        if: success()
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: fajr-smart-alarm-apk
+          name: fajer-smart-alarm-release-apk
           path: build/app/outputs/flutter-apk/app-release.apk
-
-      - name: Upload Failure Log
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-error-log
-          path: build_log.txt
+          if-no-files-found: error
