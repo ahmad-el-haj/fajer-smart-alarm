@@ -62,7 +62,7 @@ jobs:
 
           sdkmanager --list --channel=3 > "$RUNNER_TEMP/sdk-packages.txt"
 
-          grep -E "platforms;android-37|build-tools;36.0.0|ndk;28.2.13676358" \
+          grep -E "platforms;android-37.0|build-tools;36.0.0|ndk;28.2.13676358" \
             "$RUNNER_TEMP/sdk-packages.txt" || true
 
           echo "SDK package inspection completed."
@@ -75,12 +75,12 @@ jobs:
           yes | sdkmanager --licenses > /dev/null || true
 
           sdkmanager --channel=3 --install \
-            "platforms;android-37" \
+            "platforms;android-37.0" \
             "build-tools;36.0.0" \
             "platform-tools" \
             "ndk;28.2.13676358"
 
-          test -f "$ANDROID_HOME/platforms/android-37/android.jar"
+          test -f "$ANDROID_HOME/platforms/android-37.0/android.jar"
           test -f "$ANDROID_HOME/build-tools/36.0.0/apksigner"
 
       - name: Set up Flutter
