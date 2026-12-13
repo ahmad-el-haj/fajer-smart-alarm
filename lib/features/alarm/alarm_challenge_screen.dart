@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../../models/alarm_payload.dart';
 import '../../models/app_settings.dart';
 import '../../services/alarm_session.dart';
+import '../../services/dismissal_state.dart';
 import '../../state/app_controller.dart';
 import '../../theme/app_theme.dart';
 import 'emergency_bypass.dart';
@@ -21,27 +22,40 @@ class AlarmChallengeScreen extends StatefulWidget {
 }
 
 class _AlarmChallengeScreenState extends State<AlarmChallengeScreen> {
-  bool _finishing = false;
+  final _dismissal = DismissalState();
+  String? _error;
 
   Future<void> _finish({
     required String kind,
     required String messageAr,
     String? reason,
   }) async {
-    if (_finishing) return;
-    setState(() => _finishing = true);
-    final session = context.read<AlarmSession>();
-    final stopped = await session.stopActive(
-      kind: kind,
-      messageAr: messageAr,
-      reason: reason,
-    );
-    if (!mounted) return;
-    if (!stopped) {
-      setState(() => _finishing = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('تعذّر إيقاف المنبّه. حاول مرة أخرى.')),
+    if (!_dismissal.begin()) return;
+    setState(() => _error = null);
+    try {
+      final session = context.read<AlarmSession>();
+      final stopped = await session.stopActive(
+        kind: kind,
+        messageAr: messageAr,
+        reason: reason,
       );
+      if (!mounted) return;
+      if (stopped) {
+        _dismissal.succeed();
+      } else {
+        _dismissal.fail();
+        setState(
+          () => _error = 'تعذّر إيقاف المنبّه. أعد المحاولة، أو استخدم خيار العذر إذا استمرت المشكلة.',
+        );
+      }
+    } on Object {
+      if (!mounted) return;
+      _dismissal.fail();
+      setState(
+        () => _error = 'تعذّر إيقاف المنبّه. أعد المحاولة، أو استخدم خيار العذر إذا استمرت المشكلة.',
+      );
+    } finally {
+      if (mounted) setState(() {});
     }
   }
 
@@ -170,6 +184,39 @@ class _AlarmChallengeScreenState extends State<AlarmChallengeScreen> {
                                 style: Theme.of(context).textTheme.titleLarge,
                               ),
                               const SizedBox(height: 14),
+                              if (_error != null) ...[
+                                Container(
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: Theme.of(context).colorScheme.error
+                                        .withValues(alpha: 0.08),
+                                    borderRadius: BorderRadius.circular(16),
+                                  ),
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Icon(
+                                        Icons.error_outline_rounded,
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .error,
+                                        size: 20,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          _error!,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodySmall,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                              ],
                               if (payload.challengeType == ChallengeType.steps)
                                 StepChallenge(
                                   targetSteps: payload.targetSteps,
@@ -201,7 +248,7 @@ class _AlarmChallengeScreenState extends State<AlarmChallengeScreen> {
                     ),
                   ],
                 ),
-                if (_finishing)
+                if (_dismissal.isBusy)
                   const Positioned.fill(
                     child: ColoredBox(
                       color: Colors.black38,

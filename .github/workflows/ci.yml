@@ -1,0 +1,39 @@
+name: Flutter analyze and test
+
+on:
+  pull_request:
+  push:
+    branches:
+      - fix/critical-alarm-reliability
+
+permissions:
+  contents: read
+
+jobs:
+  analyze-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+
+    env:
+      PUB_CACHE: /tmp/fajr-pub-cache
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.2'
+          cache: true
+
+      - name: Resolve dependencies
+        run: flutter pub get --enforce-lockfile
+
+      - name: Analyze
+        run: flutter analyze --no-pub
+
+      - name: Run tests
+        # One isolate at a time keeps the check deterministic on small runners.
+        run: flutter test --no-pub --concurrency=1

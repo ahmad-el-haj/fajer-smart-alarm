@@ -9,10 +9,12 @@ import '../../models/permission_snapshot.dart';
 import '../../services/alarm_scheduler.dart';
 import '../../state/app_controller.dart';
 import '../../theme/app_theme.dart';
+import '../../utils/formatting.dart';
 import '../../widgets/section_card.dart';
 import '../../widgets/toggle_tile.dart';
 import '../diagnostics/diagnostics_sheet.dart';
 import '../history/history_screen.dart';
+import '../settings/alarm_permission_sheet.dart';
 import '../settings/challenge_settings_sheet.dart';
 import '../settings/location_sheet.dart';
 import '../settings/prayer_settings_sheet.dart';
@@ -84,11 +86,13 @@ class HomeScreen extends StatelessWidget {
                     ToggleTile(
                       title: 'منبّه الفجر',
                       subtitle: settings.alarmEnabled
-                          ? 'مفعّل — يُجدّل تلقائياً لموعد الفجر القادم'
+                          ? 'مفعّل — يُجدوَل تلقائياً لموعد الفجر القادم'
                           : 'متوقف — لن يرنّ المنبّه الرئيسي',
                       value: settings.alarmEnabled,
                       icon: Icons.alarm_rounded,
-                      onChanged: controller.setAlarmEnabled,
+                      onChanged: (value) => unawaited(
+                        _handleAlarmToggle(context, controller, value),
+                      ),
                     ),
                     const SizedBox(height: 18),
                     const Divider(),
@@ -288,20 +292,50 @@ class _FajrHero extends StatelessWidget {
                     background: Colors.white.withValues(alpha: 0.14),
                   ),
                   const Spacer(),
-                  Icon(
-                    Icons.location_on_outlined,
-                    size: 16,
-                    color: Colors.white70,
-                  ),
-                  const SizedBox(width: 4),
                   Flexible(
-                    child: Text(
-                      occurrence.cityLabel,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w600,
+                    child: Semantics(
+                      button: true,
+                      label: 'تغيير الموقع، ${occurrence.cityLabel}',
+                      child: Tooltip(
+                        message: 'تغيير الموقع',
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () => showLocationSheet(context),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 4,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.location_on_outlined,
+                                  size: 16,
+                                  color: Colors.white70,
+                                ),
+                                const SizedBox(width: 4),
+                                Flexible(
+                                  child: Text(
+                                    occurrence.cityLabel,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context).textTheme.bodySmall
+                                        ?.copyWith(
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                  ),
+                                ),
+                                const Icon(
+                                  Icons.chevron_left_rounded,
+                                  size: 16,
+                                  color: Colors.white70,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -315,9 +349,9 @@ class _FajrHero extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               Text(
-                'متبقّي ${_durationLabel(remaining)}',
+                'متبقّي ${formatCountdown(remaining)}',
                 style: Theme.of(context).textTheme.titleMedium
-                    ?.copyWith(color: Color(0xFFCFE6DF)),
+                    ?.copyWith(color: const Color(0xFFCFE6DF)),
               ),
               const SizedBox(height: 18),
               Container(
@@ -533,8 +567,12 @@ class _DiagnosticsSummary extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final snapshot = controller.permissions;
+    // A saved city makes the location permission optional; it is only required
+    // when no location has been chosen yet.
     final requiredMissing =
-        !snapshot.notifications || !snapshot.exactAlarms || !snapshot.location;
+        !snapshot.notifications ||
+        !snapshot.exactAlarms ||
+        (controller.settings.location == null && !snapshot.location);
     return InkWell(
       borderRadius: BorderRadius.circular(16),
       onTap: () => showDiagnosticsSheet(context),
@@ -582,10 +620,34 @@ class _DiagnosticsSummary extends StatelessWidget {
   }
 }
 
-String _durationLabel(Duration duration) {
-  final hours = duration.inHours;
-  final minutes = duration.inMinutes.remainder(60);
-  final seconds = duration.inSeconds.remainder(60);
-  String two(int value) => value.toString().padLeft(2, '0');
-  return '$hours:$two($minutes):$two($seconds)';
+/// Checks the required permissions, with Arabic explanations, before the alarm
+/// is switched on.
+Future<void> _handleAlarmToggle(
+  BuildContext context,
+  AppController controller,
+  bool enabled,
+) async {
+  if (!enabled) {
+    await controller.setAlarmEnabled(false);
+    return;
+  }
+
+  if (controller.settings.location == null) {
+    await showLocationSheet(context);
+    if (!context.mounted || controller.settings.location == null) return;
+  }
+
+  final granted = await showAlarmPermissionSheet(context);
+  if (!context.mounted) return;
+  if (granted) {
+    await controller.setAlarmEnabled(true);
+    return;
+  }
+  ScaffoldMessenger.of(context).showSnackBar(
+    const SnackBar(
+      content: Text(
+        'لم يتم تفعيل المنبّه لأن بعض الصلاحيات الأساسية غير ممنوحة. يمكنك منحها من «الصلاحيات والتشخيص».',
+      ),
+    ),
+  );
 }

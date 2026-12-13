@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:provider/provider.dart';
 
 import '../data/alarm_log_repository.dart';
+import '../data/city_catalog.dart';
 import '../data/settings_repository.dart';
 import '../models/alarm_log.dart';
 import '../models/app_location.dart';
@@ -12,6 +13,7 @@ import '../models/app_settings.dart';
 import '../models/fajr_occurrence.dart';
 import '../models/permission_snapshot.dart';
 import '../services/alarm_scheduler.dart';
+import '../services/fajr_window.dart';
 import '../services/location_service.dart';
 import '../services/notification_service.dart';
 import '../services/permission_service.dart';
@@ -102,6 +104,16 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  /// Called by [AlarmSession] when an alarm starts or stops ringing.
+  ///
+  /// Ringing itself is handled by the scheduler gate; the call after the alarm
+  /// stops is what slides the seven-day window forward, so the next Fajr is
+  /// armed without the user having to reopen the app.
+  void onAlarmStateChanged() {
+    if (!_initialized || _disposed) return;
+    unawaited(resync());
+  }
+
   Future<void> detectLocation() async {
     if (_isLocating) return;
     _isLocating = true;
@@ -128,7 +140,27 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     _locationError = null;
-    await _applySettings(_settings.withLocation(location));
+    await _applySettings(
+      _settings.withLocation(_withInferredCountry(location)),
+    );
+  }
+
+  /// Fills a missing country code from the nearest bundled city.
+  ///
+  /// This keeps GPS-only locations from losing the regional calculation method
+  /// when reverse geocoding is unavailable offline. The user's explicit choice
+  /// is still respected by [AppSettings.withLocation].
+  AppLocation _withInferredCountry(AppLocation location) {
+    if (location.countryCode.trim().isNotEmpty) return location;
+    final code = CityCatalog.nearestCountryCode(
+      location.latitude,
+      location.longitude,
+    );
+    if (code == null) return location;
+    return location.copyWith(
+      countryCode: code,
+      countryName: CityCatalog.countryNameFor(code) ?? location.countryName,
+    );
   }
 
   Future<void> setAlarmEnabled(bool enabled) async {
@@ -211,20 +243,37 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       notifyListeners();
       try {
         await _notificationService.refreshLocalTimezone();
-        _nextFajr = _prayerTimeService.nextFajr(_settings, DateTime.now());
+        final occurrences = FajrWindow(service: _prayerTimeService)
+            .upcoming(_settings, DateTime.now());
+        _nextFajr = occurrences.isEmpty ? null : occurrences.first;
         notifyListeners();
-        final result = await _alarmScheduler.reconcile(
+        _scheduleStatus = await _alarmScheduler.reconcile(
           settings: _settings,
-          occurrence: _nextFajr,
+          occurrences: occurrences,
         );
-        _scheduleStatus = result;
-        _logs = _logRepository.load();
+      } on PrayerTimeException catch (error) {
+        _nextFajr = null;
+        // Invalid settings must not leave yesterday's alarms armed. An empty
+        // window makes the scheduler cancel the managed slots.
+        try {
+          await _alarmScheduler.reconcile(
+            settings: _settings,
+            occurrences: const [],
+          );
+        } on Object {
+          // The Arabic failure below is the message the user needs.
+        }
+        _scheduleStatus = ScheduleStatus(
+          ScheduleHealth.failed,
+          error.messageAr,
+        );
       } on Object {
         _scheduleStatus = const ScheduleStatus(
           ScheduleHealth.failed,
-          'تعذّر تحديث موعد الفجر.',
+          'تعذّر تحديث موعد الفجر. حاول مرة أخرى.',
         );
       } finally {
+        _logs = _logRepository.load();
         _isResyncing = false;
         notifyListeners();
       }

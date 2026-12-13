@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import '../models/app_location.dart';
 
 /// Bundled coordinates keep manual city selection fully offline.
@@ -203,4 +205,72 @@ class CityCatalog {
         )
         .toList(growable: false);
   }
+
+  /// Maximum distance used when inferring a country from GPS coordinates.
+  ///
+  /// Beyond this radius the nearest bundled city is not a meaningful proxy for
+  /// the user's country, so no country is inferred and the saved calculation
+  /// method is left untouched.
+  static const double maxInferenceDistanceKm = 250;
+
+  /// Returns the country of the nearest bundled city, or null when the
+  /// coordinates are not close enough to any of them.
+  ///
+  /// Used only to avoid an empty country code when reverse geocoding is
+  /// unavailable; the user can always override the calculation method.
+  static String? nearestCountryCode(double latitude, double longitude) {
+    if (!latitude.isFinite || !longitude.isFinite) return null;
+    if (latitude < -90 || latitude > 90) return null;
+    if (longitude < -180 || longitude > 180) return null;
+
+    AppLocation? nearest;
+    var nearestDistance = double.infinity;
+    for (final city in cities) {
+      final distance = _distanceKm(
+        latitude,
+        longitude,
+        city.latitude,
+        city.longitude,
+      );
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        nearest = city;
+      }
+    }
+    if (nearest == null || nearestDistance > maxInferenceDistanceKm) {
+      return null;
+    }
+    return nearest.countryCode;
+  }
+
+  static String? countryNameFor(String countryCode) {
+    final normalized = countryCode.trim().toUpperCase();
+    if (normalized.isEmpty) return null;
+    for (final city in cities) {
+      if (city.countryCode.toUpperCase() == normalized) {
+        return city.countryName;
+      }
+    }
+    return null;
+  }
+
+  static double _distanceKm(
+    double latitude1,
+    double longitude1,
+    double latitude2,
+    double longitude2,
+  ) {
+    const earthRadiusKm = 6371.0;
+    final dLat = _toRadians(latitude2 - latitude1);
+    final dLon = _toRadians(longitude2 - longitude1);
+    final a =
+        math.sin(dLat / 2) * math.sin(dLat / 2) +
+        math.cos(_toRadians(latitude1)) *
+            math.cos(_toRadians(latitude2)) *
+            math.sin(dLon / 2) *
+            math.sin(dLon / 2);
+    return earthRadiusKm * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
+  }
+
+  static double _toRadians(double degrees) => degrees * math.pi / 180;
 }

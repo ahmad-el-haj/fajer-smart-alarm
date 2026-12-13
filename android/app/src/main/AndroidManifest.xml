@@ -67,6 +67,24 @@
             android:name="com.gdelataillade.alarm.services.NotificationOnKillService"
             android:exported="false" />
 
+        <!-- flutter_local_notifications no longer declares these in its own
+             manifest (v16+). Without them Android drops the scheduled pre-Fajr
+             reminder and the renewal nudge silently, and does not restore them
+             after a reboot or an app update. -->
+        <receiver
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver"
+            android:exported="false" />
+        <receiver
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
+
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
