@@ -12,52 +12,94 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
 
+    env:
+      GRADLE_USER_HOME: /tmp/fajr-gradle
+      PUB_CACHE: /tmp/fajr-pub-cache
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - name: Configure build cache directories
-        run: |
-          echo "GRADLE_USER_HOME=$RUNNER_TEMP/fajr-gradle" >> "$GITHUB_ENV"
-          echo "PUB_CACHE=$RUNNER_TEMP/fajr-pub-cache" >> "$GITHUB_ENV"
-
-      - uses: actions/setup-java@v4
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Install Android SDK packages
+      - name: Set up Android SDK command-line tools
+        shell: bash
         run: |
-          yes | sdkmanager --licenses || true
+          set -euo pipefail
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+
+          mkdir -p "$SDK_ROOT/cmdline-tools"
+          cd "$RUNNER_TEMP"
+
+          curl -fL --retry 3 \
+            -o commandlinetools.zip \
+            "https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip"
+
+          unzip -q commandlinetools.zip -d android-cli
+
+          rm -rf "$SDK_ROOT/cmdline-tools/latest"
+          mv android-cli/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
+
+          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+
+          "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --version
+
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          yes | sdkmanager --licenses > /dev/null || true
+
           sdkmanager --install \
             "platforms;android-37" \
             "build-tools;36.0.0" \
             "platform-tools" \
             "ndk;28.2.13676358"
 
-      - uses: subosito/flutter-action@v2
+          test -f "$ANDROID_HOME/platforms/android-37/android.jar"
+          test -f "$ANDROID_HOME/build-tools/36.0.0/apksigner"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
         with:
           channel: stable
           flutter-version: '3.50.2'
           cache: false
 
-      - name: Resolve and validate Flutter project
+      - name: Resolve Flutter dependencies
         run: |
           flutter --version
           java -version
           flutter pub get --enforce-lockfile
-          flutter analyze --no-pub
-          flutter test --no-pub
+
+      - name: Analyze Flutter project
+        run: flutter analyze --no-pub
+
+      - name: Run Flutter tests
+        run: flutter test --no-pub
 
       - name: Build release APK
         run: flutter build apk --release --no-pub
 
-      - name: Verify APK signature
+      - name: Verify APK
+        shell: bash
         run: |
-          apk=build/app/outputs/flutter-apk/app-release.apk
-          test -s "$apk"
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
+          set -euo pipefail
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$APK"
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
           name: fajer-smart-alarm-release-apk
           path: build/app/outputs/flutter-apk/app-release.apk
