@@ -35,9 +35,6 @@ Future<void> main() async {
     );
   }
 
-  final alarmSession = AlarmSession(logs: logRepository);
-  await alarmSession.start();
-
   final controller = AppController(
     settingsRepository: settingsRepository,
     logRepository: logRepository,
@@ -50,6 +47,14 @@ Future<void> main() async {
       notifications: notificationService,
     ),
   );
+
+  // The session reports ringing changes; the controller uses that to slide the
+  // seven-day window forward as soon as the challenge ends.
+  final alarmSession = AlarmSession(
+    logs: logRepository,
+    onAlarmStateChanged: controller.onAlarmStateChanged,
+  );
+  await alarmSession.start();
 
   runApp(
     MultiProvider(

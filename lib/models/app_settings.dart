@@ -65,13 +65,38 @@ enum CalculationMethodChoice {
   final String labelEn;
   final CalculationMethod adhanMethod;
 
+  /// Methods offered in the UI.
+  ///
+  /// [other] is retired: it registers a zero Fajr angle and has no field for the
+  /// missing angle, so it produced a "Fajr" after sunrise. The enum value stays
+  /// only so old payloads and settings can still be decoded by
+  /// [fromStorage]; it is never returned for storage.
+  static const List<CalculationMethodChoice> selectable = [
+    muslimWorldLeague,
+    egyptian,
+    karachi,
+    ummAlQura,
+    dubai,
+    qatar,
+    kuwait,
+    singapore,
+    northAmerica,
+    turkey,
+    tehran,
+    moonsightingCommittee,
+  ];
+
+  bool get isSelectable => selectable.contains(this);
+
   CalculationParameters parameters() => adhanMethod.getParameters();
 
+  /// Reads a stored method, mapping retired or unknown values to the existing
+  /// calculation default instead of failing to load.
   static CalculationMethodChoice fromStorage(String? value) {
-    return values.firstWhere(
-      (method) => method.storageKey == value,
-      orElse: () => CalculationMethodChoice.muslimWorldLeague,
-    );
+    for (final method in selectable) {
+      if (method.storageKey == value) return method;
+    }
+    return CalculationMethodChoice.muslimWorldLeague;
   }
 
   /// A conservative regional default. Users can always override it.
@@ -190,9 +215,14 @@ class AppSettings {
   }
 
   AppSettings withLocation(AppLocation newLocation) {
+    // Without a country there is no safe regional default to apply. Keeping the
+    // current method avoids silently switching it (for example when GPS
+    // reverse geocoding fails offline). An explicit manual choice always wins.
+    final hasCountry = newLocation.countryCode.trim().isNotEmpty;
+    final keepMethod = calculationMethodManuallySelected || !hasCountry;
     return copyWith(
       location: newLocation,
-      calculationMethod: calculationMethodManuallySelected
+      calculationMethod: keepMethod
           ? calculationMethod
           : CalculationMethodChoice.defaultForCountry(newLocation.countryCode),
     );

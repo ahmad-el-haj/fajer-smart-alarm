@@ -1,5 +1,5 @@
 // ignore_for_file: prefer_initializing_formals
-import 'dart:convert';
+import 'dart:async';
 import 'dart:io';
 
 import 'package:alarm/alarm.dart';
@@ -11,7 +11,11 @@ import '../models/alarm_log.dart';
 import '../models/alarm_payload.dart';
 import '../models/app_settings.dart';
 import '../models/fajr_occurrence.dart';
+import '../models/schedule_plan.dart';
+import '../utils/formatting.dart';
 import 'notification_service.dart';
+import 'reminder_plan.dart';
+import 'schedule_gate.dart';
 
 enum ScheduleHealth {
   idle,
@@ -43,19 +47,27 @@ class AlarmScheduler {
   final AlarmLogRepository _logs;
   final NotificationService _notifications;
 
-  static const mainAlarmId = 1001;
+  /// Slots 1001..1007 hold the rolling seven-day window.
+  static const int firstWindowId = 1001;
+  static const int windowSize = 7;
+  static const int mainAlarmId = firstWindowId;
+
+  static int idForSlot(int slot) => firstWindowId + slot;
+
+  static bool isManagedId(int id) =>
+      id >= firstWindowId && id < firstWindowId + windowSize;
 
   final ValueNotifier<ScheduleStatus> status = ValueNotifier<ScheduleStatus>(
     const ScheduleStatus(ScheduleHealth.idle, ''),
   );
 
   Future<void> _queue = Future<void>.value();
-  String? _lastMainSignature;
   String? _lastFailureSignature;
 
+  /// Reconciles the seven-day window with the alarms armed on the device.
   Future<ScheduleStatus> reconcile({
     required AppSettings settings,
-    required FajrOccurrence? occurrence,
+    required List<FajrOccurrence> occurrences,
   }) {
     return _serialized(() async {
       _setStatus(
@@ -66,171 +78,194 @@ class AlarmScheduler {
       );
 
       try {
-        if (await Alarm.isRinging(mainAlarmId)) {
-          _setStatus(
-            const ScheduleStatus(
+        final isAndroid = Platform.isAndroid;
+        var exactAlarmsGranted = true;
+        if (isAndroid) {
+          try {
+            exactAlarmsGranted = await Permission.scheduleExactAlarm.isGranted;
+          } on Object {
+            exactAlarmsGranted = false;
+          }
+        }
+
+        final ringing = _managedAlarmIsRinging();
+        final gate = ScheduleGate.evaluate(
+          settings: settings,
+          occurrences: occurrences,
+          exactAlarmsGranted: exactAlarmsGranted,
+          isAndroid: isAndroid,
+          isRinging: ringing,
+        );
+
+        switch (gate) {
+          case ScheduleGateResult.ringing:
+            const result = ScheduleStatus(
               ScheduleHealth.ringing,
               'المنبّه يرنّ حالياً؛ أكمل التحدي لإيقافه.',
-            ),
-          );
-          return status.value;
-        }
-
-        final exactAlarmsGranted = Platform.isAndroid
-            ? await Permission.scheduleExactAlarm.isGranted
-            : true;
-        if (Platform.isAndroid && !exactAlarmsGranted) {
-          await _cancelScheduledMain();
-          await _notifications.cancelPreFajrReminder();
-          _lastMainSignature = null;
-          final result = const ScheduleStatus(
-            ScheduleHealth.permissionMissing,
-            'صلاحية المنبّه الدقيق غير مفعّلة.',
-          );
-          _setStatus(result);
-          await _logOnce(
-            signature: 'exact_permission',
-            kind: 'permission_missing',
-            messageAr:
-                'لم يُجدّل المنبّه لأن صلاحية المنبّه الدقيق غير مفعّلة.',
-          );
-          return result;
-        }
-
-        if (!settings.alarmEnabled) {
-          await _cancelScheduledMain();
-          await _notifications.cancelPreFajrReminder();
-          if (_lastMainSignature != null) {
-            await _log(
-              kind: 'alarm_disabled',
-              messageAr: 'تم إيقاف منبّه الفجر من المفتاح الرئيسي.',
             );
-          }
-          _lastMainSignature = null;
-          const result = ScheduleStatus(
-            ScheduleHealth.disabled,
-            'منبّه الفجر متوقف.',
-          );
-          _setStatus(result);
-          return result;
+            _setStatus(result);
+            return result;
+
+          case ScheduleGateResult.permissionMissing:
+            await _cancelManaged();
+            await _notifications.cancelPreFajrReminder();
+            await _notifications.cancelRenewalNudge();
+            const result = ScheduleStatus(
+              ScheduleHealth.permissionMissing,
+              'صلاحية المنبّه الدقيق غير مفعّلة.',
+            );
+            _setStatus(result);
+            await _logOnce(
+              signature: 'exact_permission',
+              kind: 'permission_missing',
+              messageAr:
+                  'لم يُجدوَل المنبّه لأن صلاحية المنبّه الدقيق غير مفعّلة.',
+            );
+            return result;
+
+          case ScheduleGateResult.disabled:
+            final hadAlarms = await _hasManagedAlarms();
+            await _cancelManaged();
+            await _notifications.cancelPreFajrReminder();
+            await _notifications.cancelRenewalNudge();
+            if (hadAlarms) {
+              await _log(
+                kind: 'alarm_disabled',
+                messageAr: 'تم إيقاف منبّه الفجر من المفتاح الرئيسي.',
+              );
+            }
+            const result = ScheduleStatus(
+              ScheduleHealth.disabled,
+              'منبّه الفجر متوقف.',
+            );
+            _setStatus(result);
+            return result;
+
+          case ScheduleGateResult.needsLocation:
+            await _cancelManaged();
+            await _notifications.cancelPreFajrReminder();
+            await _notifications.cancelRenewalNudge();
+            const result = ScheduleStatus(
+              ScheduleHealth.needsLocation,
+              'اختر موقعاً لحساب الفجر وجدولة المنبّه.',
+            );
+            _setStatus(result);
+            return result;
+
+          case ScheduleGateResult.schedule:
+            break;
         }
 
-        if (occurrence == null || settings.location == null) {
-          await _cancelScheduledMain();
+        final now = DateTime.now();
+        final existing = (await Alarm.getAlarms())
+            .where((alarm) => isManagedId(alarm.id))
+            .map(
+              (alarm) => ScheduledAlarmSlot(
+                id: alarm.id,
+                scheduledFor: alarm.dateTime,
+                signature: alarm.payload ?? '',
+              ),
+            )
+            .toList(growable: false);
+
+        final plan = SchedulePlanner.build(
+          occurrences: occurrences,
+          existing: existing,
+          windowSize: windowSize,
+          idForSlot: idForSlot,
+          isManagedId: isManagedId,
+          signatureFor: (occurrence, slot) =>
+              _payload(occurrence, settings).encode(),
+          now: now,
+        );
+
+        if (plan.daysScheduled == 0 || plan.occurrences.isEmpty) {
+          await _cancelManaged();
           await _notifications.cancelPreFajrReminder();
-          const result = ScheduleStatus(
-            ScheduleHealth.needsLocation,
-            'اختر موقعاً لحساب الفجر وجدولة المنبّه.',
-          );
-          _setStatus(result);
-          return result;
-        }
-
-        if (!occurrence.fajr.isAfter(
-          DateTime.now().add(const Duration(seconds: 1)),
-        )) {
+          await _notifications.cancelRenewalNudge();
           const result = ScheduleStatus(
             ScheduleHealth.failed,
-            'موعد الفجر المحسوب قديم؛ سيُعاد الحساب.',
+            'لم يتبقَّ موعد فجر صالح لليوم؛ سيُعاد الحساب تلقائياً.',
           );
           _setStatus(result);
           return result;
         }
 
-        final payload = AlarmPayload(
-          scheduledFor: occurrence.fajr,
-          cityLabel: occurrence.cityLabel,
-          method: settings.calculationMethod,
-          challengeType: settings.challengeType,
-          targetSteps: settings.safeTargetSteps,
-          qrPayload: settings.normalizedQrPayload,
-        );
-        final signature = _signature(payload);
-        final existing = await Alarm.getAlarm(mainAlarmId);
-        final sameSchedule =
-            existing != null &&
-            existing.dateTime.millisecondsSinceEpoch ==
-                occurrence.fajr.millisecondsSinceEpoch &&
-            existing.payload == payload.encode();
-
-        if (!sameSchedule) {
-          if (existing != null) await Alarm.stop(mainAlarmId);
-          final alarmSettings = AlarmSettings(
-            id: mainAlarmId,
-            dateTime: occurrence.fajr,
-            assetAudioPath: null,
-            loopAudio: true,
-            vibrate: true,
-            warningNotificationOnKill: Platform.isIOS,
-            androidFullScreenIntent: true,
-            androidStopAlarmOnTermination: false,
-            androidAlarmClock: true,
-            iOSBackgroundAudio: true,
-            allowAlarmOverlap: false,
-            payload: payload.encode(),
-            volumeSettings: VolumeSettings.fade(
-              volume: 0.9,
-              fadeDuration: const Duration(seconds: 8),
-              volumeEnforced: true,
-              showSystemUI: false,
-            ),
-            notificationSettings: const NotificationSettings(
-              title: 'حان وقت الفجر',
-              body: 'افتح التطبيق لإيقاف المنبّه بعد إتمام التحدي.',
-              // No native stop/snooze action: both would bypass the challenge.
-              stopButton: null,
-              androidSnoozeButton: null,
-              androidStopAlarmOnDismiss: false,
-            ),
-          );
-          final success = await Alarm.set(alarmSettings: alarmSettings);
-          if (!success) {
-            throw StateError('Alarm.set returned false');
+        final failures = _ApplyFailures();
+        for (final action in plan.actions) {
+          switch (action.type) {
+            case ScheduleActionType.keep:
+              break;
+            case ScheduleActionType.cancel:
+              try {
+                await Alarm.stop(action.id);
+              } on Object {
+                failures.count++;
+              }
+              break;
+            case ScheduleActionType.schedule:
+              final occurrence = action.occurrence;
+              if (occurrence == null) break;
+              try {
+                await _armSlot(action.id, occurrence, settings);
+              } on Object catch (error) {
+                failures.count++;
+                if (action.id == firstWindowId) failures.firstSlot = true;
+                await _logOnce(
+                  signature: 'slot_failed:${error.runtimeType}',
+                  kind: 'schedule_failed',
+                  messageAr: 'تعذّرت جدولة أحد أيام المنبّه. سيُعاد المحاولة تلقائياً.',
+                  scheduledFor: occurrence.fajr,
+                  reason: error.runtimeType.toString(),
+                );
+              }
+              break;
           }
-          _lastMainSignature = signature;
+        }
+
+        String? warning;
+        if (failures.count > 0) {
+          warning = failures.firstSlot
+              ? 'تعذّرت جدولة أقرب موعد فجر. تحقّق من صلاحيات المنبّه.'
+              : 'تعذّرت جدولة بعض الأيام القادمة؛ سيُعاد المحاولة تلقائياً.';
+        }
+        if (!failures.firstSlot && plan.daysScheduled < windowSize) {
+          warning ??= 'تم تجهيز ${plan.daysScheduled} من $windowSize أيام فقط.';
+        }
+
+        final reminderWarning = await _syncReminder(settings, occurrences);
+        warning ??= reminderWarning;
+
+        await _syncRenewalNudge(occurrences, now);
+
+        if (plan.changed && !failures.firstSlot) {
+          final first = plan.occurrences.first;
           await _log(
             kind: 'alarm_scheduled',
             messageAr:
-                'تم جدولة منبّه الفجر ${_time(occurrence.fajr)} في ${occurrence.cityLabel}.',
-            scheduledFor: occurrence.fajr,
+                'تم تجديد جدولة منبّه الفجر ${formatClockTime(first.fajr)} — ${_daysLabel(plan.daysScheduled)} مقدَّماً.',
+            scheduledFor: first.fajr,
           );
-        } else {
-          _lastMainSignature = signature;
         }
 
-        String? reminderWarning;
-        if (settings.preFajrReminderEnabled) {
-          try {
-            await _notifications.schedulePreFajrReminder(
-              reminderTime: occurrence.reminderTime,
-              cityLabel: occurrence.cityLabel,
-              fajrTime: occurrence.fajr,
-            );
-          } on Object {
-            reminderWarning = 'تعذّر جدولة التذكير؛ تحقّق من صلاحية الإشعارات.';
-            await _logOnce(
-              signature: 'reminder_failed',
-              kind: 'reminder_failed',
-              messageAr: reminderWarning,
-              scheduledFor: occurrence.reminderTime,
-            );
-          }
-        } else {
-          await _notifications.cancelPreFajrReminder();
-        }
-
-        final result = ScheduleStatus(
-          ScheduleHealth.scheduled,
-          'المنبّه مجدّل ${_time(occurrence.fajr)}.',
-          warning: reminderWarning,
-        );
+        final result = failures.firstSlot
+            ? ScheduleStatus(
+                ScheduleHealth.failed,
+                'تعذّر تحديث المنبّه. حاول مرة أخرى.',
+                warning: warning,
+              )
+            : ScheduleStatus(
+                ScheduleHealth.scheduled,
+                'المنبّه مجدوَل ${formatClockTime(plan.occurrences.first.fajr)} · ${_daysLabel(plan.daysScheduled)} مقدَّماً.',
+                warning: warning,
+              );
         _setStatus(result);
+        if (!failures.firstSlot) _lastFailureSignature = null;
         return result;
       } on Object catch (error) {
-        final result = ScheduleStatus(
+        const result = ScheduleStatus(
           ScheduleHealth.failed,
           'تعذّر تحديث المنبّه. حاول مرة أخرى.',
-          warning: error.toString(),
         );
         _setStatus(result);
         await _logOnce(
@@ -238,16 +273,144 @@ class AlarmScheduler {
           kind: 'schedule_failed',
           messageAr:
               'حدث خطأ أثناء جدولة المنبّه؛ راجع صلاحيات المنبّه الدقيق.',
-          scheduledFor: occurrence?.fajr,
+          reason: error.runtimeType.toString(),
         );
         return result;
       }
     });
   }
 
-  Future<void> _cancelScheduledMain() async {
-    final existing = await Alarm.getAlarm(mainAlarmId);
-    if (existing != null) await Alarm.stop(mainAlarmId);
+  Future<void> _armSlot(
+    int id,
+    FajrOccurrence occurrence,
+    AppSettings settings,
+  ) async {
+    final payload = _payload(occurrence, settings);
+    final alarmSettings = AlarmSettings(
+      id: id,
+      dateTime: occurrence.fajr,
+      assetAudioPath: null,
+      loopAudio: true,
+      vibrate: true,
+      warningNotificationOnKill: Platform.isIOS,
+      androidFullScreenIntent: true,
+      androidStopAlarmOnTermination: false,
+      androidAlarmClock: true,
+      iOSBackgroundAudio: true,
+      allowAlarmOverlap: false,
+      payload: payload.encode(),
+      volumeSettings: VolumeSettings.fade(
+        volume: 0.9,
+        fadeDuration: const Duration(seconds: 8),
+        volumeEnforced: true,
+        showSystemUI: false,
+      ),
+      notificationSettings: const NotificationSettings(
+        title: 'حان وقت الفجر',
+        body: 'افتح التطبيق لإيقاف المنبّه بعد إتمام التحدي.',
+        // No native stop/snooze action: both would bypass the challenge.
+        stopButton: null,
+        androidSnoozeButton: null,
+        androidStopAlarmOnDismiss: false,
+      ),
+    );
+    final success = await Alarm.set(alarmSettings: alarmSettings);
+    if (!success) {
+      throw StateError('Alarm.set returned false');
+    }
+  }
+
+  Future<String?> _syncReminder(
+    AppSettings settings,
+    List<FajrOccurrence> occurrences,
+  ) async {
+    if (!settings.preFajrReminderEnabled) {
+      await _notifications.cancelPreFajrReminder();
+      return null;
+    }
+
+    final plan = ReminderPlan.forWindow(occurrences, DateTime.now());
+    if (!plan.shouldSchedule) {
+      await _notifications.cancelPreFajrReminder();
+      return null;
+    }
+
+    try {
+      await _notifications.schedulePreFajrReminder(
+        reminderTime: plan.at!,
+        cityLabel: plan.occurrence!.cityLabel,
+        fajrTime: plan.occurrence!.fajr,
+      );
+      return null;
+    } on Object {
+      const warning = 'تعذّر جدولة التذكير؛ تحقّق من صلاحية الإشعارات.';
+      await _logOnce(
+        signature: 'reminder_failed',
+        kind: 'reminder_failed',
+        messageAr: warning,
+        scheduledFor: plan.at,
+      );
+      return warning;
+    }
+  }
+
+  Future<void> _syncRenewalNudge(
+    List<FajrOccurrence> occurrences,
+    DateTime now,
+  ) async {
+    final at = RenewalNudgePlan.forWindow(occurrences, now);
+    if (at == null) {
+      await _notifications.cancelRenewalNudge();
+      return;
+    }
+    try {
+      await _notifications.scheduleRenewalNudge(
+        at: at,
+        windowEnd: occurrences.last.fajr,
+      );
+    } on Object {
+      // A missing nudge must never block scheduling the alarm itself.
+    }
+  }
+
+  AlarmPayload _payload(FajrOccurrence occurrence, AppSettings settings) {
+    return AlarmPayload(
+      scheduledFor: occurrence.fajr,
+      cityLabel: occurrence.cityLabel,
+      method: settings.calculationMethod,
+      challengeType: settings.challengeType,
+      targetSteps: settings.safeTargetSteps,
+      qrPayload: settings.normalizedQrPayload,
+    );
+  }
+
+  bool _managedAlarmIsRinging() {
+    try {
+      return Alarm.ringing.value.alarms.any((alarm) => isManagedId(alarm.id));
+    } on Object {
+      return false;
+    }
+  }
+
+  Future<bool> _hasManagedAlarms() async {
+    try {
+      final alarms = await Alarm.getAlarms();
+      return alarms.any((alarm) => isManagedId(alarm.id));
+    } on Object {
+      return false;
+    }
+  }
+
+  Future<void> _cancelManaged() async {
+    try {
+      final alarms = await Alarm.getAlarms();
+      for (final alarm in alarms) {
+        if (!isManagedId(alarm.id)) continue;
+        await Alarm.stop(alarm.id);
+      }
+    } on Object {
+      // A failure to cancel one slot is reported by the next reconcile.
+    }
   }
 
   Future<T> _serialized<T>(Future<T> Function() action) {
@@ -282,17 +445,28 @@ class AlarmScheduler {
     required String kind,
     required String messageAr,
     DateTime? scheduledFor,
+    String? reason,
   }) async {
     if (_lastFailureSignature == signature) return;
     _lastFailureSignature = signature;
-    await _log(kind: kind, messageAr: messageAr, scheduledFor: scheduledFor);
+    await _log(
+      kind: kind,
+      messageAr: messageAr,
+      scheduledFor: scheduledFor,
+      reason: reason,
+    );
   }
 
-  static String _signature(AlarmPayload payload) =>
-      jsonEncode(payload.toJson());
-
-  static String _time(DateTime value) =>
-      '${value.hour.toString().padLeft(2, '0')}:${value.minute.toString().padLeft(2, '0')}';
+  static String _daysLabel(int days) {
+    if (days == 1) return 'يوم واحد';
+    if (days == 2) return 'يومان';
+    return '$days أيام';
+  }
 
   void dispose() => status.dispose();
+}
+
+class _ApplyFailures {
+  int count = 0;
+  bool firstSlot = false;
 }

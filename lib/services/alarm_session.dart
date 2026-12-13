@@ -7,12 +7,18 @@ import 'package:flutter/foundation.dart';
 
 import '../data/alarm_log_repository.dart';
 import '../models/alarm_log.dart';
+import '../utils/formatting.dart';
 import 'alarm_scheduler.dart';
 
 class AlarmSession extends ChangeNotifier {
-  AlarmSession({required AlarmLogRepository logs}) : _logs = logs;
+  AlarmSession({required AlarmLogRepository logs, this.onAlarmStateChanged})
+    : _logs = logs;
 
   final AlarmLogRepository _logs;
+
+  /// Called when a managed alarm starts or stops ringing, so the controller can
+  /// replenish the rolling window as soon as the challenge ends.
+  final void Function()? onAlarmStateChanged;
 
   StreamSubscription<AlarmSet>? _ringingSubscription;
   StreamSubscription<AlarmEvent>? _eventSubscription;
@@ -35,48 +41,53 @@ class AlarmSession extends ChangeNotifier {
   void _applyRingingSet(AlarmSet set, {bool initial = false}) {
     AlarmSettings? next;
     for (final alarm in set.alarms) {
-      if (alarm.id == AlarmScheduler.mainAlarmId) {
+      if (AlarmScheduler.isManagedId(alarm.id)) {
         next = alarm;
         break;
       }
     }
 
-    final previousId = _activeAlarm?.id;
-    final nextId = next?.id;
+    final previous = _activeAlarm;
+    final changed = previous?.id != next?.id;
     _activeAlarm = next;
 
-    if (previousId != nextId) {
+    if (changed) {
       if (next != null) {
+        _expectedStopId = null;
         unawaited(
           _log(
-            id: 'ring-${next.id}-${DateTime.now().microsecondsSinceEpoch}',
-            kind: initial ? 'alarm_resumed' : 'alarm_rang',
+            // Identity is the alarm id plus its scheduled instant, so the same
+            // ring observed again after a restart is stored only once.
+            id: 'ring-${next.id}-${next.dateTime.millisecondsSinceEpoch}',
+            kind: 'alarm_rang',
             messageAr: initial
-                ? 'تم فتح التطبيق والمنبّه يرنّ؛ انتقل مباشرة إلى التحدي.'
+                ? 'المنبّه يرنّ الآن؛ أكمل التحدّي لإيقافه.'
                 : 'رنّ منبّه الفجر وبدأ تحدّي الاستيقاظ.',
             scheduledFor: next.dateTime,
           ),
         );
-      } else if (previousId != null) {
-        if (_expectedStopId == previousId) {
+      } else if (previous != null) {
+        if (_expectedStopId == previous.id) {
           _expectedStopId = null;
         } else {
           unawaited(
             _log(
-              id: 'stop-$previousId-${DateTime.now().microsecondsSinceEpoch}',
+              id: 'stop-${previous.id}-${previous.dateTime.millisecondsSinceEpoch}',
               kind: 'alarm_stopped',
               messageAr: 'توقّف المنبّه.',
+              scheduledFor: previous.dateTime,
             ),
           );
         }
       }
+      onAlarmStateChanged?.call();
     }
     notifyListeners();
   }
 
   Future<void> _handleEvent(AlarmEvent event) async {
     try {
-      if (event.id == AlarmScheduler.mainAlarmId) {
+      if (AlarmScheduler.isManagedId(event.id)) {
         final eventId =
             'alarm-event-${event.id}-${event.recordedAt.microsecondsSinceEpoch}';
         if (event is AlarmDropped) {
@@ -92,7 +103,7 @@ class AlarmSession extends ChangeNotifier {
             id: eventId,
             kind: 'alarm_moved',
             messageAr:
-                'أعاد النظام جدولة المنبّه إلى ${_time(event.nextRingAt)}.',
+                'أعاد النظام جدولة المنبّه إلى ${formatClockTime(event.nextRingAt)}.',
             scheduledFor: event.nextRingAt,
             reason: event.cause.name,
           );
@@ -113,19 +124,31 @@ class AlarmSession extends ChangeNotifier {
   }) async {
     final alarm = _activeAlarm;
     if (alarm == null) return false;
+
     _expectedStopId = alarm.id;
-    final now = DateTime.now();
-    await _logs.add(
-      AlarmLog(
-        id: 'finish-${alarm.id}-${now.microsecondsSinceEpoch}',
-        createdAt: now,
-        kind: kind,
-        messageAr: messageAr,
-        scheduledFor: alarm.dateTime,
-        reason: reason,
-      ),
-    );
-    return Alarm.stop(alarm.id);
+    try {
+      final stopped = await Alarm.stop(alarm.id);
+      if (!stopped) {
+        _expectedStopId = null;
+        return false;
+      }
+      // Log only after the platform confirmed the stop, so history never claims
+      // an alarm was dismissed when it is still sounding.
+      await _logs.add(
+        AlarmLog(
+          id: 'finish-${alarm.id}-${alarm.dateTime.millisecondsSinceEpoch}',
+          createdAt: DateTime.now(),
+          kind: kind,
+          messageAr: messageAr,
+          scheduledFor: alarm.dateTime,
+          reason: reason,
+        ),
+      );
+      return true;
+    } on Object {
+      _expectedStopId = null;
+      rethrow;
+    }
   }
 
   Future<void> _log({
@@ -146,9 +169,6 @@ class AlarmSession extends ChangeNotifier {
       ),
     );
   }
-
-  static String _time(DateTime value) =>
-      '${value.hour.toString().padLeft(2, '0')}:${value.minute.toString().padLeft(2, '0')}';
 
   @override
   void dispose() {

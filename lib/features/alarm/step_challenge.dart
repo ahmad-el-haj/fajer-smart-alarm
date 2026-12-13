@@ -5,6 +5,7 @@ import 'package:pedometer/pedometer.dart';
 import 'package:provider/provider.dart';
 
 import '../../models/permission_snapshot.dart';
+import '../../services/step_challenge_policy.dart';
 import '../../services/step_delta_counter.dart';
 import '../../state/app_controller.dart';
 import '../../theme/app_theme.dart';
@@ -30,9 +31,9 @@ enum _StepState { requesting, listening, denied, unavailable }
 class _StepChallengeState extends State<StepChallenge> {
   final _counter = StepDeltaCounter();
   StreamSubscription<StepCount>? _subscription;
-  Timer? _fallbackTimer;
+  Timer? _readingTimer;
   _StepState _state = _StepState.requesting;
-  bool _showFallback = false;
+  bool _noReadings = false;
   bool _solved = false;
 
   @override
@@ -48,10 +49,7 @@ class _StepChallengeState extends State<StepChallenge> {
     );
     if (!mounted || _solved) return;
     if (!granted) {
-      setState(() {
-        _state = _StepState.denied;
-        _showFallback = true;
-      });
+      setState(() => _state = _StepState.denied);
       return;
     }
 
@@ -61,31 +59,25 @@ class _StepChallengeState extends State<StepChallenge> {
         _onSteps,
         onError: (Object error, StackTrace stackTrace) {
           if (!mounted || _solved) return;
-          setState(() {
-            _state = _StepState.unavailable;
-            _showFallback = true;
-          });
+          setState(() => _state = _StepState.unavailable);
         },
         onDone: () {
           if (!mounted || _solved) return;
-          setState(() {
-            _state = _StepState.unavailable;
-            _showFallback = true;
-          });
+          setState(() => _state = _StepState.unavailable);
         },
       );
       if (!mounted) return;
       setState(() => _state = _StepState.listening);
-      _fallbackTimer = Timer(const Duration(seconds: 12), () {
-        if (!mounted || _solved) return;
-        setState(() => _showFallback = true);
+      // The safe option appears only when the sensor never delivered a single
+      // reading. A working sensor keeps the challenge strict no matter how long
+      // the alarm has been ringing.
+      _readingTimer = Timer(StepChallengePolicy.noReadingsGrace, () {
+        if (!mounted || _solved || _counter.hasBaseline) return;
+        setState(() => _noReadings = true);
       });
     } on Object {
       if (!mounted) return;
-      setState(() {
-        _state = _StepState.unavailable;
-        _showFallback = true;
-      });
+      setState(() => _state = _StepState.unavailable);
     }
   }
 
@@ -94,11 +86,12 @@ class _StepChallengeState extends State<StepChallenge> {
     final result = _counter.add(event.steps);
     setState(() {
       if (_state == _StepState.requesting) _state = _StepState.listening;
+      _noReadings = false;
     });
     if (!_solved && result.delta >= widget.targetSteps) {
       _solved = true;
       _subscription?.cancel();
-      _fallbackTimer?.cancel();
+      _readingTimer?.cancel();
       widget.onSolved();
     }
   }
@@ -129,7 +122,7 @@ class _StepChallengeState extends State<StepChallenge> {
   @override
   void dispose() {
     _subscription?.cancel();
-    _fallbackTimer?.cancel();
+    _readingTimer?.cancel();
     super.dispose();
   }
 
@@ -138,8 +131,13 @@ class _StepChallengeState extends State<StepChallenge> {
     final progress = (_counter.delta / widget.targetSteps)
         .clamp(0.0, 1.0)
         .toDouble();
-    final unavailable =
-        _state == _StepState.denied || _state == _StepState.unavailable;
+    final reason = StepChallengePolicy.evaluate(
+      permissionDenied: _state == _StepState.denied,
+      sensorUnavailable: _state == _StepState.unavailable,
+      hasBaseline: _counter.hasBaseline,
+      noReadingsAfterGrace: _noReadings,
+    );
+    final unavailable = reason != StepFallbackReason.none;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -194,14 +192,9 @@ class _StepChallengeState extends State<StepChallenge> {
               Text('جارٍ تجهيز مستشعر الخطوات…'),
             ],
           )
-        else if (_state == _StepState.denied)
-          const Text(
-            'صلاحية تتبّع الخطوات مرفوضة. يمكنك فتح الإعدادات أو استخدام المتابعة الآمنة.',
-            textAlign: TextAlign.center,
-          )
-        else if (_state == _StepState.unavailable)
-          const Text(
-            'مستشعر الخطوات غير متاح على هذا الجهاز. لن يبقى المنبّه مقفلاً عليك.',
+        else if (reason != StepFallbackReason.none)
+          Text(
+            StepChallengePolicy.messageFor(reason),
             textAlign: TextAlign.center,
           )
         else
@@ -212,7 +205,7 @@ class _StepChallengeState extends State<StepChallenge> {
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.bodySmall,
           ),
-        if (_showFallback) ...[
+        if (reason != StepFallbackReason.none) ...[
           const SizedBox(height: 14),
           OutlinedButton.icon(
             onPressed: _confirmFallback,

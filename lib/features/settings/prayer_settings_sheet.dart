@@ -40,7 +40,7 @@ class _PrayerSettingsSheet extends StatelessWidget {
               initialValue: settings.calculationMethod,
               isExpanded: true,
               decoration: const InputDecoration(labelText: 'طريقة الحساب'),
-              items: CalculationMethodChoice.values
+              items: CalculationMethodChoice.selectable
                   .map(
                     (method) => DropdownMenuItem(
                       value: method,

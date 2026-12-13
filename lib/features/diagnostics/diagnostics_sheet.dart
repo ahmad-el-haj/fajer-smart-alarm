@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../../models/permission_snapshot.dart';
 import '../../state/app_controller.dart';
 import '../../theme/app_theme.dart';
+import '../settings/alarm_permission_sheet.dart';
 
 Future<void> showDiagnosticsSheet(BuildContext context) {
   return showModalBottomSheet<void>(
@@ -35,7 +36,7 @@ class _DiagnosticsSheet extends StatelessWidget {
             ),
             const SizedBox(height: 6),
             Text(
-              'المنبّه الدقيق والإشعارات والموقع أساسيان. الكاميرا والحركة حسب التحدّي المختار.',
+              'الصلاحيات الأساسية مطلوبة لتشغيل المنبّه: الإشعارات، والمنبّه الدقيق، والعرض فوق شاشة القفل. الموقع اختياري بعد حفظ مدينة، والحركة والكاميرا حسب التحدّي المختار.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 18),
@@ -61,9 +62,12 @@ class _DiagnosticsSheet extends StatelessWidget {
               ),
             _PermissionTile(
               title: 'الموقع',
-              subtitle: 'لحساب الفجر محلياً؛ لا يلزم موقع دائم في الخلفية',
+              subtitle: controller.settings.location == null
+                  ? 'لحساب الفجر محلياً؛ اختر مدينة أو استخدم GPS'
+                  : 'اختياري: لديك مدينة محفوظة، ولا يلزم موقع دائم في الخلفية',
               granted: snapshot.location,
               permission: DiagnosticPermission.location,
+              optional: controller.settings.location != null,
             ),
             _PermissionTile(
               title: 'تعرّف النشاط',
@@ -115,9 +119,15 @@ class _DiagnosticsSheet extends StatelessWidget {
                 ],
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 4),
+            TextButton.icon(
+              onPressed: () => showAlarmPermissionSheet(context),
+              icon: const Icon(Icons.verified_user_outlined),
+              label: const Text('مراجعة صلاحيات المنبّه'),
+            ),
+            const SizedBox(height: 4),
             Text(
-              'بعد تغيير أي صلاحية ارجع إلى هذه الصفحة لتحديث الحالة.',
+              'بعد تغيير أي صلاحية من إعدادات النظام ارجع إلى هذه الصفحة لتحديث الحالة.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],

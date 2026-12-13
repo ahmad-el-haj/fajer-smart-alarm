@@ -24,13 +24,16 @@ class _ChallengeSettingsSheet extends StatefulWidget {
 
 class _ChallengeSettingsSheetState extends State<_ChallengeSettingsSheet> {
   late final TextEditingController _qrController;
+  late int _targetSteps;
 
   @override
   void initState() {
     super.initState();
+    final settings = context.read<AppController>().settings;
     _qrController = TextEditingController(
-      text: context.read<AppController>().settings.normalizedQrPayload ?? '',
+      text: settings.normalizedQrPayload ?? '',
     );
+    _targetSteps = settings.safeTargetSteps;
   }
 
   @override
@@ -79,16 +82,21 @@ class _ChallengeSettingsSheetState extends State<_ChallengeSettingsSheet> {
             const SizedBox(height: 22),
             if (settings.challengeType == ChallengeType.steps) ...[
               Text(
-                'الهدف: ${settings.safeTargetSteps} خطوة',
+                'الهدف: $_targetSteps خطوة',
                 style: Theme.of(context).textTheme.titleLarge,
               ),
               Slider(
-                value: settings.safeTargetSteps.toDouble(),
+                value: _targetSteps.toDouble(),
                 min: 10,
                 max: 50,
                 divisions: 40,
-                label: '${settings.safeTargetSteps}',
-                onChanged: (value) => controller.setTargetSteps(value.round()),
+                label: '$_targetSteps',
+                // Keep dragging local, and save once when the finger lifts, so
+                // a single drag does not trigger dozens of reschedules/log rows.
+                onChanged: (value) =>
+                    setState(() => _targetSteps = value.round()),
+                onChangeEnd: (value) =>
+                    controller.setTargetSteps(value.round()),
               ),
               Text(
                 'يُعدّ ما تمشيته بعد بدء التحدي فقط، وليس مجموع خطوات اليوم. إذا كان المستشعر غير متاح ستظهر لك طريقة متابعة آمنة.',
@@ -164,7 +172,13 @@ class _ChallengeSettingsSheetState extends State<_ChallengeSettingsSheet> {
             SizedBox(
               width: double.infinity,
               child: FilledButton(
-                onPressed: () => Navigator.of(context).pop(),
+                onPressed: () async {
+                  if (_targetSteps != settings.safeTargetSteps) {
+                    await controller.setTargetSteps(_targetSteps);
+                  }
+                  if (!context.mounted) return;
+                  Navigator.of(context).pop();
+                },
                 child: const Text('تم'),
               ),
             ),
