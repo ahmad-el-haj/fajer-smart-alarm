@@ -140,7 +140,9 @@ class AlarmSession extends ChangeNotifier {
           reason: reason,
         ));
         if (_activeAlarm?.id != alarm.id ||
-            _activeAlarm?.dateTime != alarm.dateTime) return false;
+            _activeAlarm?.dateTime != alarm.dateTime) {
+          return false;
+        }
       }
       _expectedStopId = alarm.id;
       final stopped = await Alarm.stop(alarm.id);

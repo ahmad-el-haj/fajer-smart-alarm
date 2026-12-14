@@ -32,12 +32,16 @@ class _LocationSheetState extends State<_LocationSheet>
 
   Future<void> _detect() async {
     final controller = context.read<AppController>();
-    if (controller.isLocating) return;
+    if (controller.isLocating) {
+      return;
+    }
     setState(() => _launchFailed = false);
     await controller.detectLocation();
     if (!mounted || ModalRoute.of(context)?.isCurrent != true ||
         controller.locationError != null ||
-        controller.settings.location?.source != LocationSource.gps) return;
+        controller.settings.location?.source != LocationSource.gps) {
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('تم تحديد موقعك بنجاح')),
     );

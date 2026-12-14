@@ -53,7 +53,9 @@ class AlarmLogRepository {
     final operation = _writeQueue.then((_) async {
       final existing = load();
       if (existing.any((entry) => entry.id == log.id &&
-          entry.kind != 'excuse_pending')) return;
+          entry.kind != 'excuse_pending')) {
+        return;
+      }
       final logs = [
         log,
         ...existing.where((entry) => entry.id != log.id),
