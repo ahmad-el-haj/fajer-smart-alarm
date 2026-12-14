@@ -99,8 +99,8 @@ class _AlarmChallengeScreenState extends State<AlarmChallengeScreen> {
 
   Future<void> _bypass(String reason) async {
     await _finish(
-      kind: 'emergency_bypass',
-      messageAr: 'تم إيقاف المنبّه عبر خيار العذر بعد ضغط مطوّل وتأكيد السبب.',
+      kind: 'EXCUSED_DISMISSAL',
+      messageAr: 'تم إيقاف المنبّه بعذر مؤكّد دون إكمال التحدّي.',
       reason: reason,
     );
   }
@@ -230,10 +230,18 @@ class _AlarmChallengeScreenState extends State<AlarmChallengeScreen> {
                                   onFallback: _fallbackQr,
                                 ),
                               const SizedBox(height: 16),
-                              EmergencyBypass(onConfirmed: _bypass),
+                              EmergencyBypass(
+                                key: ValueKey('${alarm.id}:${alarm.dateTime}'),
+                                onConfirmed: (reason) async {
+                                  final active = context.read<AlarmSession>().activeAlarm;
+                                  if (active?.id == alarm.id && active?.dateTime == alarm.dateTime) {
+                                    await _bypass(reason);
+                                  }
+                                },
+                              ),
                               const SizedBox(height: 10),
                               const Text(
-                                'لا يوجد زر غفوة. خيار العذر مقصود لحالة طارئة فقط، ويحتاج ضغطاً مطوّلاً وتأكيد السبب.',
+                                'لا يوجد زر غفوة. خيار العذر مقصود لحالة طارئة فقط، ويتطلّب كتابة السبب وتأكيده.',
                                 textAlign: TextAlign.center,
                                 style: TextStyle(
                                   color: AppTheme.muted,

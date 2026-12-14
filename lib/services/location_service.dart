@@ -41,11 +41,6 @@ class LocationService {
 
   Future<AppLocation> acquireCurrentLocation() async {
     try {
-      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
-      if (!serviceEnabled) {
-        throw const LocationException(LocationFailureKind.servicesDisabled);
-      }
-
       var permission = await Geolocator.checkPermission();
       if (permission == LocationPermission.denied) {
         permission = await Geolocator.requestPermission();
@@ -57,6 +52,11 @@ class LocationService {
       }
       if (permission == LocationPermission.denied) {
         throw const LocationException(LocationFailureKind.permissionDenied);
+      }
+
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) {
+        throw const LocationException(LocationFailureKind.servicesDisabled);
       }
 
       final position = await Geolocator.getCurrentPosition(

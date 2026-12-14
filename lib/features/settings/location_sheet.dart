@@ -1,28 +1,68 @@
+import 'package:geolocator/geolocator.dart' show Geolocator;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../data/city_catalog.dart';
 import '../../models/app_location.dart';
+import '../../services/location_service.dart';
 import '../../state/app_controller.dart';
 import '../../theme/app_theme.dart';
 
-Future<void> showLocationSheet(BuildContext context) {
+Future<void> showLocationSheet(BuildContext context, {bool gps = false}) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    builder: (_) => const _LocationSheet(),
+    builder: (_) => _LocationSheet(gps),
   );
 }
 
 class _LocationSheet extends StatefulWidget {
-  const _LocationSheet();
+  const _LocationSheet(this.gps);
+  final bool gps;
 
   @override
   State<_LocationSheet> createState() => _LocationSheetState();
 }
 
-class _LocationSheetState extends State<_LocationSheet> {
+class _LocationSheetState extends State<_LocationSheet>
+    with WidgetsBindingObserver {
+  bool _returning = false;
+  bool _launchFailed = false;
+
+  Future<void> _detect() async {
+    final controller = context.read<AppController>();
+    if (controller.isLocating) return;
+    setState(() => _launchFailed = false);
+    await controller.detectLocation();
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true ||
+        controller.locationError != null ||
+        controller.settings.location?.source != LocationSource.gps) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('تم تحديد موقعك بنجاح')),
+    );
+    Navigator.of(context).pop();
+  }
+
+  Future<void> _settings(bool services) async {
+    _returning = true;
+    try {
+      if (await (services ? Geolocator.openLocationSettings() : Geolocator.openAppSettings())) return;
+    } on Object {
+      // Some vendor builds have no matching settings activity.
+    }
+    _returning = false;
+    if (mounted) setState(() => _launchFailed = true);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_returning && state == AppLifecycleState.resumed) {
+      _returning = false;
+      if (ModalRoute.of(context)?.isCurrent == true) _detect();
+    }
+  }
+
   final _searchController = TextEditingController();
   final _latitudeController = TextEditingController();
   final _longitudeController = TextEditingController();
@@ -33,6 +73,12 @@ class _LocationSheetState extends State<_LocationSheet> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    if (widget.gps) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _detect();
+      });
+    }
     final location = context.read<AppController>().settings.location;
     if (location != null) {
       _latitudeController.text = location.latitude.toStringAsFixed(5);
@@ -44,6 +90,7 @@ class _LocationSheetState extends State<_LocationSheet> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _searchController.dispose();
     _latitudeController.dispose();
     _longitudeController.dispose();
@@ -76,16 +123,7 @@ class _LocationSheetState extends State<_LocationSheet> {
             ),
             const SizedBox(height: 16),
             FilledButton.icon(
-              onPressed: controller.isLocating
-                  ? null
-                  : () async {
-                      await controller.detectLocation();
-                      if (!context.mounted) return;
-                      if (controller.settings.location?.source ==
-                          LocationSource.gps) {
-                        Navigator.of(context).pop();
-                      }
-                    },
+              onPressed: controller.isLocating ? null : _detect,
               icon: controller.isLocating
                   ? const SizedBox(
                       width: 18,
@@ -94,7 +132,7 @@ class _LocationSheetState extends State<_LocationSheet> {
                     )
                   : const Icon(Icons.my_location_rounded),
               label: Text(
-                controller.isLocating ? 'جارٍ تحديد الموقع…' : 'استخدم GPS',
+                controller.isLocating ? 'جارٍ تحديد الموقع…' : controller.locationError == null ? 'استخدم GPS' : 'إعادة المحاولة',
               ),
             ),
             if (controller.locationError != null) ...[
@@ -104,6 +142,12 @@ class _LocationSheetState extends State<_LocationSheet> {
                 style: Theme.of(context).textTheme.bodySmall
                     ?.copyWith(color: Theme.of(context).colorScheme.error),
               ),
+              if (controller.locationFailure == LocationFailureKind.servicesDisabled)
+                TextButton(onPressed: () => _settings(true), child: const Text('فتح إعدادات الموقع')),
+              if (controller.locationFailure == LocationFailureKind.permissionDeniedForever ||
+                  controller.locationFailure == LocationFailureKind.permissionDenied)
+                TextButton(onPressed: () => _settings(false), child: const Text('فتح إعدادات التطبيق')),
+              if (_launchFailed) const Text('تعذّر فتح الإعدادات. حاول يدوياً.'),
             ],
             const SizedBox(height: 18),
             TextField(

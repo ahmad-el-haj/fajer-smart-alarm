@@ -1,6 +1,8 @@
 package com.fajralarm.fajr_smart_alarm
 
 import android.app.NotificationManager
+import android.hardware.Sensor
+import android.hardware.SensorManager
 import android.os.Build
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -15,6 +17,10 @@ class MainActivity : FlutterActivity() {
             "fajr_smart_alarm/platform",
         ).setMethodCallHandler { call, result ->
             when (call.method) {
+                "hasStepCounter" -> {
+                    val sensors = getSystemService(SENSOR_SERVICE) as? SensorManager
+                    result.success(sensors?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER) != null)
+                }
                 "canUseFullScreenIntent" -> {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                         val manager = getSystemService(NotificationManager::class.java)
