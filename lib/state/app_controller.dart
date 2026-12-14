@@ -114,26 +114,36 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     unawaited(resync());
   }
 
+  LocationFailureKind? locationFailure;
+  int _locationAttempt = 0;
+
   Future<void> detectLocation() async {
     if (_isLocating) return;
+    final attempt = ++_locationAttempt;
+    locationFailure = null;
     _isLocating = true;
     _locationError = null;
     notifyListeners();
     try {
       final location = await _locationService.acquireCurrentLocation();
-      if (_disposed) return;
+      if (_disposed || attempt != _locationAttempt) return;
       await selectLocation(location);
     } on LocationException catch (error) {
+      if (attempt != _locationAttempt) return;
+      locationFailure = error.kind;
       _locationError = error.messageAr;
     } on Object {
+      if (attempt != _locationAttempt) return;
       _locationError = 'حدث خطأ غير متوقع أثناء تحديد الموقع.';
     } finally {
       _isLocating = false;
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     }
   }
 
   Future<void> selectLocation(AppLocation location) async {
+    if (location.source != LocationSource.gps) _locationAttempt++;
+    locationFailure = null;
     if (!location.isValid) {
       _locationError = 'الإحداثيات أو اسم المدينة غير صالح.';
       notifyListeners();
@@ -147,10 +157,9 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Fills a missing country code from the nearest bundled city.
   ///
-  /// This keeps GPS-only locations from losing the regional calculation method
-  /// when reverse geocoding is unavailable offline. The user's explicit choice
-  /// is still respected by [AppSettings.withLocation].
+  /// GPS without a country must retain the current calculation method.
   AppLocation _withInferredCountry(AppLocation location) {
+    if (location.source == LocationSource.gps) return location;
     if (location.countryCode.trim().isNotEmpty) return location;
     final code = CityCatalog.nearestCountryCode(
       location.latitude,
@@ -201,6 +210,9 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> setMadhab(MadhabChoice madhab) async {
     await _applySettings(_settings.copyWith(madhab: madhab));
   }
+
+  Future<PermissionSnapshot> alarmReadiness(bool walking) =>
+      _permissionService.checkAlarm(walking);
 
   Future<void> refreshPermissions() async {
     try {

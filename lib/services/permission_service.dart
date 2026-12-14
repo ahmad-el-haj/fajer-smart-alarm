@@ -59,14 +59,25 @@ class PermissionService {
       return await _platformChannel.invokeMethod<bool>(
             'canUseFullScreenIntent',
           ) ??
-          true;
-    } on PlatformException {
-      // Older plugins/OS versions do not expose this capability. It remains a
-      // separate one-tap action in diagnostics.
-      return true;
-    } on MissingPluginException {
-      return true;
+          false;
+    } on Object {
+      return false;
     }
+  }
+
+  Future<PermissionSnapshot> checkAlarm(bool walking) async {
+    final android = Platform.isAndroid;
+    final activity = walking && await (android
+        ? Permission.activityRecognition : Permission.sensors).isGranted;
+    return PermissionSnapshot(
+      notifications: await Permission.notification.isGranted,
+      exactAlarms: !android || await Permission.scheduleExactAlarm.isGranted,
+      fullScreenIntent: await _fullScreenIntentLikelyGranted(),
+      activityRecognition: activity,
+      stepCounter: activity && (!android ||
+          await _platformChannel.invokeMethod<bool>('hasStepCounter') == true),
+      camera: !walking && await Permission.camera.isGranted,
+    );
   }
 
   Future<bool> _locationGranted() async {
@@ -91,6 +102,7 @@ class PermissionService {
   Future<bool> request(DiagnosticPermission permission) async {
     switch (permission) {
       case DiagnosticPermission.notifications:
+        if (await Permission.notification.isGranted) return true;
         if (Platform.isAndroid) {
           final result = await _notifications
               .resolvePlatformSpecificImplementation<
@@ -103,10 +115,7 @@ class PermissionService {
       case DiagnosticPermission.exactAlarms:
         if (!Platform.isAndroid) return true;
         if (await Permission.scheduleExactAlarm.isGranted) return true;
-        final requested = await Permission.scheduleExactAlarm.request();
-        if (requested.isGranted) return true;
-        await openAppSettings();
-        return Permission.scheduleExactAlarm.isGranted;
+        return Permission.scheduleExactAlarm.request().isGranted;
       case DiagnosticPermission.fullScreenIntent:
         if (!Platform.isAndroid) return true;
         final result = await _notifications
@@ -114,7 +123,7 @@ class PermissionService {
               AndroidFlutterLocalNotificationsPlugin
             >()
             ?.requestFullScreenIntentPermission();
-        return result ?? true;
+        return result ?? await _fullScreenIntentLikelyGranted();
       case DiagnosticPermission.activityRecognition:
         return ensureActivityRecognition();
       case DiagnosticPermission.camera:

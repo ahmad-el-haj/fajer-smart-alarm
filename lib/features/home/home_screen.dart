@@ -223,7 +223,7 @@ class _LocationOnboarding extends StatelessWidget {
           ],
           const SizedBox(height: 18),
           FilledButton.icon(
-            onPressed: controller.isLocating ? null : controller.detectLocation,
+            onPressed: controller.isLocating ? null : () => showLocationSheet(context, gps: true),
             icon: controller.isLocating
                 ? const SizedBox(
                     width: 18,
@@ -491,7 +491,7 @@ class _ChallengeCard extends StatelessWidget {
             ],
             selected: {settings.challengeType},
             onSelectionChanged: (selection) =>
-                controller.setChallengeType(selection.first),
+                chooseChallenge(context, selection.first),
           ),
           const SizedBox(height: 16),
           if (settings.challengeType == ChallengeType.steps)
@@ -572,6 +572,10 @@ class _DiagnosticsSummary extends StatelessWidget {
     final requiredMissing =
         !snapshot.notifications ||
         !snapshot.exactAlarms ||
+        !snapshot.fullScreenIntent ||
+        (controller.settings.challengeType == ChallengeType.steps
+            ? !snapshot.activityRecognition
+            : !snapshot.camera) ||
         (controller.settings.location == null && !snapshot.location);
     return InkWell(
       borderRadius: BorderRadius.circular(16),

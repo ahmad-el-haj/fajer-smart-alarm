@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../models/app_settings.dart';
 import '../../models/permission_snapshot.dart';
 import '../../state/app_controller.dart';
 import '../../theme/app_theme.dart';
@@ -10,54 +11,86 @@ import '../../theme/app_theme.dart';
 /// Explains and requests the permissions the alarm needs before it is enabled.
 ///
 /// Returns true only when every required permission is granted.
-Future<bool> showAlarmPermissionSheet(BuildContext context) async {
+Future<bool> showAlarmPermissionSheet(BuildContext context, {bool forceSteps = false}) async {
   final result = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    builder: (_) => const _AlarmPermissionSheet(),
+    builder: (_) => _AlarmPermissionSheet(forceSteps),
   );
   return result ?? false;
 }
 
 class _AlarmPermissionSheet extends StatefulWidget {
-  const _AlarmPermissionSheet();
+  const _AlarmPermissionSheet(this.forceSteps);
+  final bool forceSteps;
 
   @override
   State<_AlarmPermissionSheet> createState() => _AlarmPermissionSheetState();
 }
 
-class _AlarmPermissionSheetState extends State<_AlarmPermissionSheet> {
+class _AlarmPermissionSheetState extends State<_AlarmPermissionSheet>
+    with WidgetsBindingObserver {
   bool _busy = false;
+  bool _failed = false;
+  PermissionSnapshot _snapshot = const PermissionSnapshot();
+  late final bool _walking;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      context.read<AppController>().refreshPermissions();
-    });
+    WidgetsBinding.instance.addObserver(this);
+    _walking = widget.forceSteps ||
+        context.read<AppController>().settings.challengeType == ChallengeType.steps;
+    _check();
   }
 
-  Future<void> _request(DiagnosticPermission permission) async {
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _check();
+  }
+
+  bool get _ready => _snapshot.readyForAlarm(walking: _walking) &&
+      (_walking || context.read<AppController>().settings.normalizedQrPayload != null);
+
+  Future<void> _check({DiagnosticPermission? request, bool enable = false}) async {
     if (_busy) return;
+    final controller = context.read<AppController>();
     setState(() => _busy = true);
-    await context.read<AppController>().requestPermission(permission);
-    if (mounted) setState(() => _busy = false);
+    try {
+      var current = await controller.alarmReadiness(_walking);
+      if (!mounted) return;
+      if (request != null && !current.valueFor(request)) {
+        await controller.requestPermission(request);
+        current = await controller.alarmReadiness(_walking);
+      }
+      if (!mounted) return;
+      _snapshot = current;
+      _failed = false;
+      if (enable && _ready && ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.of(context).pop(true);
+      }
+    } on Object {
+      _failed = true;
+      _snapshot = const PermissionSnapshot();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
-  bool _isRequiredGranted(PermissionSnapshot snapshot) {
-    final android = Platform.isAndroid;
-    return snapshot.notifications &&
-        (!android || snapshot.exactAlarms) &&
-        (!android || snapshot.fullScreenIntent);
-  }
+  Future<void> _request(DiagnosticPermission permission) => _check(request: permission);
 
   @override
   Widget build(BuildContext context) {
     final controller = context.watch<AppController>();
-    final snapshot = controller.permissions;
-    final allRequiredGranted = _isRequiredGranted(snapshot);
+    final snapshot = _snapshot;
+    final allRequiredGranted = _ready;
 
     return SafeArea(
       child: SingleChildScrollView(
@@ -100,23 +133,40 @@ class _AlarmPermissionSheetState extends State<_AlarmPermissionSheet> {
                     _request(DiagnosticPermission.fullScreenIntent),
               ),
             const SizedBox(height: 8),
-            Text('اختياري', style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 4),
-            _PermissionRow(
-              title: 'تعرّف النشاط',
-              reason: 'لعدّ خطوات تحدّي الاستيقاظ. إذا رفضته يمكنك المتابعة بأمان عند الرنين.',
-              granted: snapshot.activityRecognition,
-              busy: _busy,
-              optional: true,
-              onRequest: () =>
-                  _request(DiagnosticPermission.activityRecognition),
-            ),
+            if (_walking) ...[
+              _PermissionRow(
+                title: 'تحدّي المشي — ${controller.settings.safeTargetSteps} خطوة',
+                reason: 'إذن النشاط مطلوب لعدّ الخطوات.',
+                granted: snapshot.activityRecognition,
+                busy: _busy,
+                onRequest: () => _request(DiagnosticPermission.activityRecognition),
+              ),
+              if (snapshot.activityRecognition)
+                Text(snapshot.stepCounter
+                    ? '✓ مستشعر الخطوات متاح'
+                    : 'لم نجد عدّاد الخطوات. أعد الفحص أو اختر تحدّي الرمز من الشاشة الرئيسية.'),
+            ] else ...[
+              _PermissionRow(
+                title: 'الكاميرا',
+                reason: 'لمسح رمز التحدّي.',
+                granted: snapshot.camera,
+                busy: _busy,
+                onRequest: () => _request(DiagnosticPermission.camera),
+              ),
+              if (controller.settings.normalizedQrPayload == null)
+                const Text('احفظ رمز التحدّي أولاً من إعدادات التحدّي.'),
+            ],
+            const Text('تحديد الموقع تلقائياً اختياري عند اختيار مدينة.'),
+            if (_busy) const LinearProgressIndicator(),
+            if (_failed) const Text('تعذّر فحص الجاهزية.'),
+            if (!allRequiredGranted)
+              TextButton(onPressed: _busy ? null : () => _check(), child: const Text('إعادة الفحص')),
             const SizedBox(height: 18),
             FilledButton(
               onPressed: allRequiredGranted && !_busy
-                  ? () => Navigator.of(context).pop(true)
+                  ? () => _check(enable: true)
                   : null,
-              child: const Text('تفعيل المنبّه'),
+              child: Text(widget.forceSteps ? 'اعتماد المشي' : 'تفعيل المنبّه'),
             ),
             if (!allRequiredGranted) ...[
               const SizedBox(height: 8),
@@ -126,7 +176,7 @@ class _AlarmPermissionSheetState extends State<_AlarmPermissionSheet> {
                 style: Theme.of(context).textTheme.bodySmall,
               ),
               TextButton.icon(
-                onPressed: controller.openAppSettings,
+                onPressed: _busy ? null : controller.openAppSettings,
                 icon: const Icon(Icons.settings_outlined),
                 label: const Text('فتح إعدادات التطبيق'),
               ),
@@ -145,22 +195,18 @@ class _PermissionRow extends StatelessWidget {
     required this.granted,
     required this.busy,
     required this.onRequest,
-    this.optional = false,
   });
 
   final String title;
   final String reason;
   final bool granted;
   final bool busy;
-  final bool optional;
   final VoidCallback onRequest;
 
   @override
   Widget build(BuildContext context) {
     final color = granted
         ? AppTheme.seed
-        : optional
-        ? const Color(0xFF9A762F)
         : Theme.of(context).colorScheme.error;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
@@ -173,8 +219,6 @@ class _PermissionRow extends StatelessWidget {
             child: Icon(
               granted
                   ? Icons.check_rounded
-                  : optional
-                  ? Icons.info_outline_rounded
                   : Icons.priority_high_rounded,
               color: color,
               size: 19,
@@ -193,23 +237,6 @@ class _PermissionRow extends StatelessWidget {
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                     ),
-                    if (optional) ...[
-                      const SizedBox(width: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.grey.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: const Text(
-                          'اختياري',
-                          style: TextStyle(fontSize: 10),
-                        ),
-                      ),
-                    ],
                   ],
                 ),
                 const SizedBox(height: 2),
@@ -226,4 +253,13 @@ class _PermissionRow extends StatelessWidget {
       ),
     );
   }
+}
+
+Future<void> chooseChallenge(BuildContext context, ChallengeType type) async {
+  final controller = context.read<AppController>();
+  if (type == controller.settings.challengeType) return;
+  if (controller.settings.alarmEnabled && type == ChallengeType.steps) {
+    if (!await showAlarmPermissionSheet(context, forceSteps: true) || !context.mounted) return;
+  }
+  await controller.setChallengeType(type);
 }

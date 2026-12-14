@@ -38,14 +38,28 @@ class AlarmLogRepository {
 
   Future<void> _write(List<AlarmLog> logs) async {
     final encoded = jsonEncode(logs.map((log) => log.toJson()).toList());
-    await _preferences.setString(logsKey, encoded);
+    try {
+      if (!await _preferences.setString(logsKey, encoded)) {
+        throw StateError('Alarm history write failed');
+      }
+    } on Object {
+      // SharedPreferences updates its in-memory cache before the native write.
+      await _preferences.reload();
+      rethrow;
+    }
   }
 
   Future<void> add(AlarmLog log) {
     final operation = _writeQueue.then((_) async {
       final existing = load();
-      if (existing.any((entry) => entry.id == log.id)) return;
-      final logs = [log, ...existing].take(maxLogs).toList(growable: false);
+      if (existing.any((entry) => entry.id == log.id &&
+          entry.kind != 'excuse_pending')) {
+        return;
+      }
+      final logs = [
+        log,
+        ...existing.where((entry) => entry.id != log.id),
+      ].take(maxLogs).toList(growable: false);
       await _write(logs);
     });
     _writeQueue = operation.then<void>(

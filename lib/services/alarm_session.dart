@@ -24,6 +24,7 @@ class AlarmSession extends ChangeNotifier {
   StreamSubscription<AlarmEvent>? _eventSubscription;
   AlarmSettings? _activeAlarm;
   int? _expectedStopId;
+  bool _stopping = false;
   bool _started = false;
 
   AlarmSettings? get activeAlarm => _activeAlarm;
@@ -123,10 +124,27 @@ class AlarmSession extends ChangeNotifier {
     String? details,
   }) async {
     final alarm = _activeAlarm;
-    if (alarm == null) return false;
-
-    _expectedStopId = alarm.id;
+    if (alarm == null || _stopping) return false;
+    _stopping = true;
+    final id = 'finish-${alarm.id}-${alarm.dateTime.millisecondsSinceEpoch}';
     try {
+      if (kind == 'EXCUSED_DISMISSAL') {
+        // Persist the confirmed intent before crossing the platform boundary.
+        // A crash must not turn an unconfirmed stop into a recorded success.
+        await _logs.add(AlarmLog(
+          id: id,
+          createdAt: DateTime.now(),
+          kind: 'excuse_pending',
+          messageAr: 'سُجّل طلب الإعفاء ولم يُؤكّد إيقاف المنبّه.',
+          scheduledFor: alarm.dateTime,
+          reason: reason,
+        ));
+        if (_activeAlarm?.id != alarm.id ||
+            _activeAlarm?.dateTime != alarm.dateTime) {
+          return false;
+        }
+      }
+      _expectedStopId = alarm.id;
       final stopped = await Alarm.stop(alarm.id);
       if (!stopped) {
         _expectedStopId = null;
@@ -136,7 +154,7 @@ class AlarmSession extends ChangeNotifier {
       // an alarm was dismissed when it is still sounding.
       await _logs.add(
         AlarmLog(
-          id: 'finish-${alarm.id}-${alarm.dateTime.millisecondsSinceEpoch}',
+          id: id,
           createdAt: DateTime.now(),
           kind: kind,
           messageAr: messageAr,
@@ -148,6 +166,8 @@ class AlarmSession extends ChangeNotifier {
     } on Object {
       _expectedStopId = null;
       rethrow;
+    } finally {
+      _stopping = false;
     }
   }
 

@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../../models/app_settings.dart';
 import '../../state/app_controller.dart';
+import 'alarm_permission_sheet.dart';
 import 'qr_target_scanner.dart';
 
 Future<void> showChallengeSettingsSheet(BuildContext context) {
@@ -77,7 +78,7 @@ class _ChallengeSettingsSheetState extends State<_ChallengeSettingsSheet> {
               ],
               selected: {settings.challengeType},
               onSelectionChanged: (selection) =>
-                  controller.setChallengeType(selection.first),
+                  chooseChallenge(context, selection.first),
             ),
             const SizedBox(height: 22),
             if (settings.challengeType == ChallengeType.steps) ...[

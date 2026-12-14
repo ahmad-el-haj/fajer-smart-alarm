@@ -25,6 +25,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
   Widget build(BuildContext context) {
     final controller = context.watch<AppController>();
     final logs = controller.logs;
+    final walks = logs.where((log) => log.kind == 'challenge_completed' &&
+        log.messageAr.contains('الخطوات')).length;
+    final excuses = logs.where((log) => log.kind == 'EXCUSED_DISMISSAL' ||
+        log.kind == 'emergency_bypass').length;
     return Scaffold(
       appBar: AppBar(
         title: const Text('سجل المنبّه'),
@@ -66,9 +70,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
               )
             : ListView.separated(
                 padding: const EdgeInsets.all(16),
-                itemCount: logs.length,
+                itemCount: logs.length + 1,
                 separatorBuilder: (_, _) => const Divider(),
-                itemBuilder: (context, index) => _LogTile(log: logs[index]),
+                itemBuilder: (context, index) => index == 0
+                    ? Text('في هذا السجل: نجاح المشي $walks • إيقاف بعذر $excuses')
+                    : _LogTile(log: logs[index - 1]),
               ),
       ),
     );
@@ -139,6 +145,7 @@ class _LogTile extends StatelessWidget {
   IconData _iconFor(String kind) {
     if (kind.contains('scheduled')) return Icons.alarm_on_rounded;
     if (kind.contains('completed')) return Icons.task_alt_rounded;
+    if (kind == 'EXCUSED_DISMISSAL') return Icons.description_outlined;
     if (kind.contains('bypass') || kind.contains('fallback')) {
       return Icons.info_outline_rounded;
     }

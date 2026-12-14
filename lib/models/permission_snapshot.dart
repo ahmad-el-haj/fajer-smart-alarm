@@ -16,6 +16,7 @@ class PermissionSnapshot {
     this.exactAlarms = false,
     this.fullScreenIntent = false,
     this.activityRecognition = false,
+    this.stepCounter = false,
     this.camera = false,
     this.location = false,
   });
@@ -24,7 +25,12 @@ class PermissionSnapshot {
   final bool exactAlarms;
   final bool fullScreenIntent;
   final bool activityRecognition;
+  final bool stepCounter;
   final bool camera;
+
+  bool readyForAlarm({required bool walking}) =>
+      notifications && exactAlarms && fullScreenIntent &&
+      (walking ? activityRecognition && stepCounter : camera);
   final bool location;
 
   bool valueFor(DiagnosticPermission permission) => switch (permission) {
