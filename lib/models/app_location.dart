@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart';
 
-enum LocationSource { gps, bundledCity, manualCoordinates }
+enum LocationSource { gps, bundledCity, manualCoordinates, search }
 
 @immutable
 class AppLocation {
@@ -10,6 +10,10 @@ class AppLocation {
     required this.cityLabel,
     required this.countryCode,
     required this.countryName,
+    this.zone = '',
+    this.region = '',
+    this.confirmedAt = '',
+    this.approximate = false,
     required this.source,
   });
 
@@ -18,6 +22,10 @@ class AppLocation {
   final String cityLabel;
   final String countryCode;
   final String countryName;
+  final String zone;
+  final String region;
+  final String confirmedAt;
+  final bool approximate;
   final LocationSource source;
 
   bool get isValid {
@@ -33,6 +41,10 @@ class AppLocation {
     'cityLabel': cityLabel,
     'countryCode': countryCode,
     'countryName': countryName,
+    'zone': zone,
+    'region': region,
+    'confirmedAt': confirmedAt,
+    'approximate': approximate,
     'source': source.name,
   };
 
@@ -58,6 +70,10 @@ class AppLocation {
       cityLabel: cityLabel,
       countryCode: rawCountryCode is String ? rawCountryCode.toUpperCase() : '',
       countryName: rawCountryName is String ? rawCountryName : '',
+      zone: json['zone'] is String ? json['zone'] as String : '',
+      region: json['region'] is String ? json['region'] as String : '',
+      confirmedAt: json['confirmedAt'] is String ? json['confirmedAt'] as String : '',
+      approximate: json['approximate'] is bool ? json['approximate'] as bool : false,
       source: LocationSource.values.firstWhere(
         (source) => source.name == json['source'],
         orElse: () => LocationSource.manualCoordinates,
@@ -72,6 +88,10 @@ class AppLocation {
     String? cityLabel,
     String? countryCode,
     String? countryName,
+    String? zone,
+    String? region,
+    String? confirmedAt,
+    bool? approximate,
     LocationSource? source,
   }) {
     return AppLocation(
@@ -80,6 +100,10 @@ class AppLocation {
       cityLabel: cityLabel ?? this.cityLabel,
       countryCode: countryCode ?? this.countryCode,
       countryName: countryName ?? this.countryName,
+      zone: zone ?? this.zone,
+      region: region ?? this.region,
+      confirmedAt: confirmedAt ?? this.confirmedAt,
+      approximate: approximate ?? this.approximate,
       source: source ?? this.source,
     );
   }

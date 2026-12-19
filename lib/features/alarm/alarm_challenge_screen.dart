@@ -8,6 +8,7 @@ import '../../models/alarm_payload.dart';
 import '../../models/app_settings.dart';
 import '../../services/alarm_session.dart';
 import '../../services/dismissal_state.dart';
+import '../../services/timetable.dart';
 import '../../state/app_controller.dart';
 import '../../theme/app_theme.dart';
 import 'emergency_bypass.dart';
@@ -111,6 +112,8 @@ class _AlarmChallengeScreenState extends State<AlarmChallengeScreen> {
     if (alarm == null) return const SizedBox.shrink();
     final settings = context.watch<AppController>().settings;
     final payload = AlarmPayload.fromAlarm(alarm, settings);
+    final displayTime = settings.location == null ? payload.scheduledFor.toLocal()
+        : atPlace(settings.location!, payload.scheduledFor);
 
     return PopScope(
       canPop: false,
@@ -156,7 +159,7 @@ class _AlarmChallengeScreenState extends State<AlarmChallengeScreen> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            '${DateFormat('HH:mm', 'ar').format(payload.scheduledFor)} · ${payload.cityLabel}',
+                            '${DateFormat('HH:mm', 'ar').format(displayTime)} · ${payload.cityLabel}',
                             style: const TextStyle(color: Color(0xFFCFE6DF)),
                           ),
                         ],

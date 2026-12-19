@@ -1,6 +1,7 @@
 import '../models/app_settings.dart';
 import '../models/fajr_occurrence.dart';
 import 'prayer_time_service.dart';
+import 'timetable.dart';
 
 /// Builds the rolling sequence of upcoming Fajr times used by the alarm window.
 ///
@@ -36,7 +37,7 @@ class FajrWindow {
     if (location == null || !location.isValid) return const [];
 
     final occurrences = <FajrOccurrence>[];
-    final today = DateTime(now.year, now.month, now.day);
+    final today = civilDay(atPlace(location, now));
     final limit = days + _searchPadding;
 
     for (
@@ -44,8 +45,15 @@ class FajrWindow {
       offset < limit && occurrences.length < days;
       offset++
     ) {
-      final date = DateTime(today.year, today.month, today.day + offset);
-      final occurrence = service.fajrForDate(settings, date, now: now);
+      final date = today.add(Duration(days: offset));
+      final FajrOccurrence occurrence;
+      try {
+        occurrence = service.fajrForDate(settings, date, now: now);
+      } on PrayerTimeException {
+        // A future polar day must not erase the earlier valid mornings.
+        if (occurrences.isEmpty) rethrow;
+        break;
+      }
       if (!occurrence.fajr.isAfter(now.add(minimumLeadTime))) continue;
       occurrences.add(occurrence);
     }

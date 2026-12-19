@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
+import '../../models/app_location.dart';
 import '../../models/app_settings.dart';
 import '../../models/permission_snapshot.dart';
 import '../../services/alarm_scheduler.dart';
@@ -74,7 +75,10 @@ class HomeScreen extends StatelessWidget {
               if (settings.location == null)
                 _LocationOnboarding(controller: controller)
               else if (occurrence != null)
-                _FajrHero(controller: controller),
+                _FajrHero(controller: controller)
+              else
+                OutlinedButton(onPressed: () => showLocationSheet(context),
+                    child: const Text('مراجعة الموقع والتوقيت')),
               if (settings.location != null) ...[
                 const SizedBox(height: 12),
                 _ScheduleHealthBanner(controller: controller),
@@ -86,7 +90,7 @@ class HomeScreen extends StatelessWidget {
                     ToggleTile(
                       title: 'منبّه الفجر',
                       subtitle: settings.alarmEnabled
-                          ? 'مفعّل — يُجدوَل تلقائياً لموعد الفجر القادم'
+                          ? 'مفعّل يومياً — يتجدّد تلقائياً حتى توقفه'
                           : 'متوقف — لن يرنّ المنبّه الرئيسي',
                       value: settings.alarmEnabled,
                       icon: Icons.alarm_rounded,
@@ -255,6 +259,8 @@ class _FajrHero extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final occurrence = controller.nextFajr!;
+    final place = controller.settings.location!;
+    final updated = DateTime.tryParse(place.confirmedAt)?.toLocal();
     return Container(
       padding: const EdgeInsets.all(22),
       decoration: BoxDecoration(
@@ -341,7 +347,14 @@ class _FajrHero extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 12),
+              Text([
+                place.source == LocationSource.gps ? (place.approximate ? 'GPS تقريبي' : 'GPS') : 'اختيار يدوي',
+                if (place.countryName.isNotEmpty) place.countryName,
+                place.zone.isEmpty ? 'توقيت الجهاز — أكّد الموقع' : place.zone,
+                if (updated != null) 'تحديث الموقع: ${DateFormat('dd/MM/y HH:mm').format(updated)}',
+              ].join(' · '), style: const TextStyle(color: Colors.white70)),
+              const SizedBox(height: 6),
               Text(
                 DateFormat('HH:mm', 'ar').format(occurrence.fajr),
                 style: Theme.of(context).textTheme.displaySmall
@@ -374,8 +387,9 @@ class _FajrHero extends StatelessWidget {
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        occurrence.calculationMethod.labelAr,
-                        maxLines: 1,
+                        '${occurrence.source} · ${occurrence.calculationMethod.labelAr}'
+                        ' · تعديل ${controller.settings.adjustment} د',
+                        maxLines: 3,
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.bodySmall
                             ?.copyWith(color: Colors.white),

@@ -54,6 +54,21 @@ class AlarmScheduler {
 
   static int idForSlot(int slot) => firstWindowId + slot;
 
+  // Keep the six overlapping dates in place; recycle only the expired slot.
+  static List<int> stableSlots(List<FajrOccurrence> dates, List<ScheduledAlarmSlot> existing) {
+    final free = List<int>.generate(windowSize, idForSlot);
+    final ids = List<int>.filled(dates.length, -1);
+    for (var i = 0; i < dates.length; i++) {
+      for (final slot in existing) {
+        if (slot.scheduledFor.isAtSameMomentAs(dates[i].fajr) && free.remove(slot.id)) {
+          ids[i] = slot.id;
+          break;
+        }
+      }
+    }
+    return [for (final id in ids) id == -1 ? free.removeAt(0) : id];
+  }
+
   static bool isManagedId(int id) =>
       id >= firstWindowId && id < firstWindowId + windowSize;
 
@@ -68,6 +83,7 @@ class AlarmScheduler {
   Future<ScheduleStatus> reconcile({
     required AppSettings settings,
     required List<FajrOccurrence> occurrences,
+    bool restore = false,
   }) {
     return _serialized(() async {
       _setStatus(
@@ -163,16 +179,24 @@ class AlarmScheduler {
               (alarm) => ScheduledAlarmSlot(
                 id: alarm.id,
                 scheduledFor: alarm.dateTime,
-                signature: alarm.payload ?? '',
+                signature: !restore && Alarm.scheduled.value.alarms.any((a) => a.id == alarm.id)
+                    ? alarm.payload ?? '' : '',
               ),
             )
             .toList(growable: false);
 
+        // Do not displace a slot that is about to ring or entering native playback.
+        if (existing.any((slot) => slot.scheduledFor.difference(now).inSeconds.abs() <= 90)) {
+          const result = ScheduleStatus(ScheduleHealth.ringing, 'اقترب الرنين؛ سيُجدّد الجدول بعده.');
+          _setStatus(result);
+          return result;
+        }
+        final ids = stableSlots(occurrences, existing);
         final plan = SchedulePlanner.build(
           occurrences: occurrences,
           existing: existing,
           windowSize: windowSize,
-          idForSlot: idForSlot,
+          idForSlot: (index) => ids[index],
           isManagedId: isManagedId,
           signatureFor: (occurrence, slot) =>
               _payload(occurrence, settings).encode(),
@@ -193,6 +217,11 @@ class AlarmScheduler {
 
         final failures = _ApplyFailures();
         for (final action in plan.actions) {
+          if (_managedAlarmIsRinging()) {
+            const result = ScheduleStatus(ScheduleHealth.ringing, 'المنبّه يرنّ حالياً.');
+            _setStatus(result);
+            return result;
+          }
           switch (action.type) {
             case ScheduleActionType.keep:
               break;
@@ -210,7 +239,7 @@ class AlarmScheduler {
                 await _armSlot(action.id, occurrence, settings);
               } on Object catch (error) {
                 failures.count++;
-                if (action.id == firstWindowId) failures.firstSlot = true;
+                if (action.id == ids.first) failures.firstSlot = true;
                 await _logOnce(
                   signature: 'slot_failed:${error.runtimeType}',
                   kind: 'schedule_failed',
@@ -288,7 +317,7 @@ class AlarmScheduler {
     final payload = _payload(occurrence, settings);
     final alarmSettings = AlarmSettings(
       id: id,
-      dateTime: occurrence.fajr,
+      dateTime: DateTime.fromMillisecondsSinceEpoch(occurrence.fajr.millisecondsSinceEpoch),
       assetAudioPath: null,
       loopAudio: true,
       vibrate: true,
@@ -298,6 +327,8 @@ class AlarmScheduler {
       androidAlarmClock: true,
       iOSBackgroundAudio: true,
       allowAlarmOverlap: false,
+      // Alarm.set otherwise stops even unrelated IDs sharing this second.
+      allowSameSecondScheduling: true,
       payload: payload.encode(),
       volumeSettings: VolumeSettings.fade(
         volume: 0.9,
@@ -375,7 +406,7 @@ class AlarmScheduler {
 
   AlarmPayload _payload(FajrOccurrence occurrence, AppSettings settings) {
     return AlarmPayload(
-      scheduledFor: occurrence.fajr,
+      scheduledFor: occurrence.fajr.toUtc(),
       cityLabel: occurrence.cityLabel,
       method: settings.calculationMethod,
       challengeType: settings.challengeType,
@@ -402,15 +433,18 @@ class AlarmScheduler {
   }
 
   Future<void> _cancelManaged() async {
-    try {
-      final alarms = await Alarm.getAlarms();
-      for (final alarm in alarms) {
-        if (!isManagedId(alarm.id)) continue;
-        await Alarm.stop(alarm.id);
+    final alarms = await Alarm.getAlarms();
+    var failed = false;
+    for (final alarm in alarms) {
+      if (!isManagedId(alarm.id)) continue;
+      if (_managedAlarmIsRinging()) return;
+      try {
+        if (!await Alarm.stop(alarm.id)) failed = true;
+      } on Object {
+        failed = true;
       }
-    } on Object {
-      // A failure to cancel one slot is reported by the next reconcile.
     }
+    if (failed) throw StateError('Alarm cancellation failed');
   }
 
   Future<T> _serialized<T>(Future<T> Function() action) {

@@ -6,6 +6,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../models/permission_snapshot.dart';
+import 'location_service.dart';
 
 class PermissionService {
   PermissionService({FlutterLocalNotificationsPlugin? notifications})
@@ -134,18 +135,19 @@ class PermissionService {
         }
         return status.isGranted;
       case DiagnosticPermission.location:
-        if (!await Geolocator.isLocationServiceEnabled()) {
-          await Geolocator.openLocationSettings();
+        try {
+          await ensureGpsAccess(check: Geolocator.checkPermission,
+              request: Geolocator.requestPermission,
+              enabled: Geolocator.isLocationServiceEnabled);
+          return true;
+        } on LocationException catch (error) {
+          if (error.kind == LocationFailureKind.servicesDisabled) {
+            await Geolocator.openLocationSettings();
+          } else if (error.kind == LocationFailureKind.permissionDeniedForever) {
+            await openAppSettings();
+          }
+          return false;
         }
-        var status = await Geolocator.checkPermission();
-        if (status == LocationPermission.denied) {
-          status = await Geolocator.requestPermission();
-        }
-        if (status == LocationPermission.deniedForever) {
-          await openAppSettings();
-        }
-        return status == LocationPermission.always ||
-            status == LocationPermission.whileInUse;
     }
   }
 

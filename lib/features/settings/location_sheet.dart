@@ -1,10 +1,12 @@
 import 'package:geolocator/geolocator.dart' show Geolocator;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
+import 'package:timezone/timezone.dart' as tz;
 
 import '../../data/city_catalog.dart';
 import '../../models/app_location.dart';
 import '../../services/location_service.dart';
+import '../../services/place_search.dart';
 import '../../state/app_controller.dart';
 import '../../theme/app_theme.dart';
 
@@ -30,13 +32,80 @@ class _LocationSheetState extends State<_LocationSheet>
   bool _returning = false;
   bool _launchFailed = false;
 
+  bool _searching = false;
+  String? _searchMessage;
+  List<AppLocation> _remote = const [];
+  String? _country;
+  String? _region;
+
+  Future<void> _search() async {
+    if (_searching || _query.trim().length < 2) return;
+    final query = _query;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _searching = true;
+      _searchMessage = null;
+    });
+    try {
+      final matches = await PlaceSearch.find(query);
+      if (mounted && query == _query) {
+        _remote = matches;
+        _country = _region = null;
+        if (matches.isEmpty) _searchMessage = 'جرّب اسم البلدة بلغة أخرى.';
+      }
+    } on Object {
+      if (mounted && query == _query) {
+        _searchMessage = 'تعذّر البحث العالمي. أعد المحاولة أو اختر مدينة محلية.';
+      }
+    } finally {
+      if (mounted) setState(() => _searching = false);
+    }
+  }
+
+  Future<AppLocation?> _confirm(AppLocation place) async {
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return null;
+    final zones = tz.timeZoneDatabase.locations.keys.toList()..sort();
+    var zone = place.source == LocationSource.gps ? tz.local.name : '';
+    final form = GlobalKey<FormState>();
+    return showDialog<AppLocation>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('تأكيد الموقع والتوقيت'),
+        scrollable: true,
+        content: Form(key: form, child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text('${place.cityLabel} ${place.countryName}'),
+          Text('${place.latitude.toStringAsFixed(4)}, ${place.longitude.toStringAsFixed(4)}',
+              textDirection: TextDirection.ltr),
+          if (place.approximate) const Text('الموقع تقريبي؛ يمكنك اختيار البلدة يدوياً.'),
+          const Text('تحقّق من المنطقة الزمنية. سيحل هذا الموقع محل المحفوظ ولن يتغيّر تلقائياً عند السفر.'),
+          DropdownButtonFormField<String>(
+            initialValue: zones.contains(zone) ? zone : null,
+            validator: (id) => zones.contains(id) ? null : 'اختر توقيت الموقع',
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'المنطقة الزمنية'),
+            items: [for (final id in zones) DropdownMenuItem(value: id, child: Text(id))],
+            onChanged: (value) => zone = value ?? '',
+          ),
+        ])),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('إلغاء')),
+          FilledButton(onPressed: () {
+            if (form.currentState?.validate() == true) {
+              Navigator.pop(dialog, place.copyWith(zone: zone));
+            }
+          }, child: const Text('اعتماد الموقع')),
+        ],
+      ),
+    );
+  }
+
   Future<void> _detect() async {
     final controller = context.read<AppController>();
     if (controller.isLocating) {
       return;
     }
     setState(() => _launchFailed = false);
-    await controller.detectLocation();
+    if (!await controller.detectLocation(_confirm)) return;
     if (!mounted || ModalRoute.of(context)?.isCurrent != true ||
         controller.locationError != null ||
         controller.settings.location?.source != LocationSource.gps) {
@@ -106,7 +175,11 @@ class _LocationSheetState extends State<_LocationSheet>
   @override
   Widget build(BuildContext context) {
     final controller = context.watch<AppController>();
-    final cities = CityCatalog.search(_query);
+    final all = [...CityCatalog.search(_query), ..._remote];
+    final countries = all.map((city) => city.countryCode).where((c) => c.isNotEmpty).toSet();
+    final byCountry = all.where((city) => _country == null || city.countryCode == _country);
+    final regions = byCountry.map((city) => city.region).where((r) => r.isNotEmpty).toSet();
+    final cities = byCountry.where((city) => _region == null || city.region == _region).toList();
     return FractionallySizedBox(
       heightFactor: 0.92,
       child: Padding(
@@ -116,8 +189,7 @@ class _LocationSheetState extends State<_LocationSheet>
           18,
           18 + MediaQuery.viewInsetsOf(context).bottom,
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: ListView(
           children: [
             Text('الموقع', style: Theme.of(context).textTheme.headlineSmall),
             const SizedBox(height: 4),
@@ -156,14 +228,52 @@ class _LocationSheetState extends State<_LocationSheet>
             const SizedBox(height: 18),
             TextField(
               controller: _searchController,
-              onChanged: (value) => setState(() => _query = value),
+              onSubmitted: (_) => _search(),
+              onChanged: (value) => setState(() {
+                _query = value;
+                _country = _region = _searchMessage = null;
+                _remote = const [];
+              }),
               decoration: const InputDecoration(
                 hintText: 'ابحث عن مدينة…',
                 prefixIcon: Icon(Icons.search_rounded),
               ),
             ),
             const SizedBox(height: 10),
-            Expanded(
+            TextButton.icon(
+              onPressed: _searching || _query.trim().length < 2 ? null : _search,
+              icon: const Icon(Icons.public),
+              label: Text(_searching ? 'جارٍ البحث…' : 'بحث عالمي بالاسم · Open-Meteo / GeoNames'),
+            ),
+            if (_searchMessage != null) Text(_searchMessage!),
+            if (countries.length > 1 || regions.isNotEmpty)
+              Wrap(children: [
+                PopupMenuButton<String>(
+                  tooltip: 'الدولة',
+                  onSelected: (value) => setState(() {
+                    _country = value.isEmpty ? null : value;
+                    _region = null;
+                  }),
+                  itemBuilder: (_) => [
+                    const PopupMenuItem(value: '', child: Text('كل الدول')),
+                    for (final code in countries)
+                      PopupMenuItem(value: code, child: Text('$code · ${all.firstWhere((c) => c.countryCode == code).countryName}')),
+                  ],
+                  child: Padding(padding: const EdgeInsets.all(10), child: Text('${_country ?? 'الدولة'} ▾')),
+                ),
+                if (regions.isNotEmpty)
+                  PopupMenuButton<String>(
+                    tooltip: 'المنطقة',
+                    onSelected: (value) => setState(() => _region = value.isEmpty ? null : value),
+                    itemBuilder: (_) => [
+                      const PopupMenuItem(value: '', child: Text('كل المناطق')),
+                      for (final area in regions) PopupMenuItem(value: area, child: Text(area)),
+                    ],
+                    child: Padding(padding: const EdgeInsets.all(10), child: Text('${_region ?? 'المنطقة'} ▾')),
+                  ),
+              ]),
+            SizedBox(
+              height: 240,
               child: cities.isEmpty
                   ? const Center(child: Text('لا توجد مدينة مطابقة'))
                   : ListView.separated(
@@ -172,8 +282,8 @@ class _LocationSheetState extends State<_LocationSheet>
                       itemBuilder: (context, index) {
                         final city = cities[index];
                         final selected =
-                            controller.settings.location?.cityLabel ==
-                            city.cityLabel;
+                            controller.settings.location?.latitude == city.latitude &&
+                            controller.settings.location?.longitude == city.longitude;
                         return ListTile(
                           contentPadding: EdgeInsets.zero,
                           leading: CircleAvatar(
@@ -186,7 +296,7 @@ class _LocationSheetState extends State<_LocationSheet>
                             ),
                           ),
                           title: Text(city.cityLabel),
-                          subtitle: Text(city.countryName),
+                          subtitle: Text([city.region, city.countryName, city.zone].where((s) => s.isNotEmpty).join(' · ')),
                           trailing: selected
                               ? const Icon(
                                   Icons.check_circle,
@@ -284,7 +394,7 @@ class _LocationSheetState extends State<_LocationSheet>
                       final countryCode = _countryController.text
                           .trim()
                           .toUpperCase();
-                      await controller.selectLocation(
+                      final confirmed = await _confirm(
                         AppLocation(
                           latitude: latitude,
                           longitude: longitude,
@@ -294,6 +404,8 @@ class _LocationSheetState extends State<_LocationSheet>
                           source: LocationSource.manualCoordinates,
                         ),
                       );
+                      if (!context.mounted || confirmed == null) return;
+                      await controller.selectLocation(confirmed);
                       if (context.mounted) Navigator.of(context).pop();
                     },
                     child: const Text('حفظ الإحداثيات'),

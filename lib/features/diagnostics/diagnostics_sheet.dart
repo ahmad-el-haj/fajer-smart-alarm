@@ -7,6 +7,7 @@ import '../../models/permission_snapshot.dart';
 import '../../state/app_controller.dart';
 import '../../theme/app_theme.dart';
 import '../settings/alarm_permission_sheet.dart';
+import '../settings/location_sheet.dart';
 
 Future<void> showDiagnosticsSheet(BuildContext context) {
   return showModalBottomSheet<void>(
@@ -202,7 +203,9 @@ class _PermissionTile extends StatelessWidget {
           ),
           if (!granted)
             TextButton(
-              onPressed: () => controller.requestPermission(permission),
+              onPressed: permission == DiagnosticPermission.location
+                  ? () => showLocationSheet(context, gps: true)
+                  : () => controller.requestPermission(permission),
               child: const Text('تفعيل'),
             ),
         ],

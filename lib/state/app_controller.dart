@@ -1,11 +1,12 @@
 // ignore_for_file: prefer_initializing_formals
 import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:provider/provider.dart';
 
 import '../data/alarm_log_repository.dart';
-import '../data/city_catalog.dart';
 import '../data/settings_repository.dart';
 import '../models/alarm_log.dart';
 import '../models/app_location.dart';
@@ -87,13 +88,6 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       notifyListeners();
       await refreshPermissions();
       await resync();
-
-      // Only auto-acquire on a fresh install when permission was already
-      // granted. Normal launches use the persisted coordinates and stay offline.
-      if (_settings.location == null &&
-          await _locationService.hasLocationPermission()) {
-        unawaited(detectLocation());
-      }
     } on Object {
       _locationError =
           'تعذّر تحميل الإعدادات المحلية. يمكنك متابعة الإعداد يدوياً.';
@@ -117,8 +111,8 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   LocationFailureKind? locationFailure;
   int _locationAttempt = 0;
 
-  Future<void> detectLocation() async {
-    if (_isLocating) return;
+  Future<bool> detectLocation(Future<AppLocation?> Function(AppLocation) confirm) async {
+    if (_isLocating) return false;
     final attempt = ++_locationAttempt;
     locationFailure = null;
     _isLocating = true;
@@ -126,15 +120,20 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
     try {
       final location = await _locationService.acquireCurrentLocation();
-      if (_disposed || attempt != _locationAttempt) return;
-      await selectLocation(location);
+      if (_disposed || attempt != _locationAttempt) return false;
+      final accepted = await confirm(location);
+      if (accepted == null || _disposed || attempt != _locationAttempt) return false;
+      await selectLocation(accepted);
+      return _locationError == null;
     } on LocationException catch (error) {
-      if (attempt != _locationAttempt) return;
+      if (attempt != _locationAttempt) return false;
       locationFailure = error.kind;
       _locationError = error.messageAr;
+      return false;
     } on Object {
-      if (attempt != _locationAttempt) return;
+      if (attempt != _locationAttempt) return false;
       _locationError = 'حدث خطأ غير متوقع أثناء تحديد الموقع.';
+      return false;
     } finally {
       _isLocating = false;
       if (!_disposed) notifyListeners();
@@ -151,26 +150,14 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     }
     _locationError = null;
     await _applySettings(
-      _settings.withLocation(_withInferredCountry(location)),
+      _settings.copyWith(location: location.copyWith(
+        confirmedAt: DateTime.now().toUtc().toIso8601String(),
+      )),
     );
   }
 
-  /// Fills a missing country code from the nearest bundled city.
-  ///
-  /// GPS without a country must retain the current calculation method.
-  AppLocation _withInferredCountry(AppLocation location) {
-    if (location.source == LocationSource.gps) return location;
-    if (location.countryCode.trim().isNotEmpty) return location;
-    final code = CityCatalog.nearestCountryCode(
-      location.latitude,
-      location.longitude,
-    );
-    if (code == null) return location;
-    return location.copyWith(
-      countryCode: code,
-      countryName: CityCatalog.countryNameFor(code) ?? location.countryName,
-    );
-  }
+  Future<void> adjustFajr(int minutes) =>
+      _applySettings(_settings.copyWith(adjustment: minutes));
 
   Future<void> setAlarmEnabled(bool enabled) async {
     await _applySettings(_settings.copyWith(alarmEnabled: enabled));
@@ -249,11 +236,20 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  Future<void> resync() {
+  Future<void> resync({bool restore = false}) {
     final operation = _resyncQueue.then((_) async {
       _isResyncing = true;
       notifyListeners();
       try {
+        var renewalFailed = false;
+        if (Platform.isAndroid) {
+          try {
+            await const MethodChannel('fajr_smart_alarm/renewal')
+                .invokeMethod<void>('enabled', _settings.alarmEnabled);
+          } on Object {
+            renewalFailed = true;
+          }
+        }
         await _notificationService.refreshLocalTimezone();
         final occurrences = FajrWindow(service: _prayerTimeService)
             .upcoming(_settings, DateTime.now());
@@ -262,7 +258,20 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
         _scheduleStatus = await _alarmScheduler.reconcile(
           settings: _settings,
           occurrences: occurrences,
+          restore: restore,
         );
+        if (_scheduleStatus.health == ScheduleHealth.scheduled &&
+            _scheduleStatus.warning == null && occurrences.isNotEmpty) {
+          try {
+            await _settingsRepository.recordWindow(occurrences.last.fajr);
+          } on Object {
+            // Diagnostic metadata is not the source of truth for armed slots.
+          }
+        }
+        if (renewalFailed && _settings.alarmEnabled) {
+          _scheduleStatus = ScheduleStatus(_scheduleStatus.health,
+              _scheduleStatus.message, warning: 'تعذّر تشغيل التجديد التلقائي. أعد المحاولة.');
+        }
       } on PrayerTimeException catch (error) {
         _nextFajr = null;
         // Invalid settings must not leave yesterday's alarms armed. An empty
@@ -311,6 +320,14 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       await operation;
       if (reconcile && identical(_settings, next)) await resync();
     } on Object {
+      if (identical(_settings, next)) {
+        final saved = _settingsRepository.load();
+        if (saved.location?.confirmedAt != next.location?.confirmedAt) {
+          _locationError = 'تعذّر حفظ الموقع. حاول مجدداً.';
+        }
+        _settings = saved;
+        await resync();
+      }
       _scheduleStatus = const ScheduleStatus(
         ScheduleHealth.failed,
         'تعذّر حفظ الإعدادات على الجهاز.',

@@ -12,7 +12,13 @@ import 'alarm_scheduler.dart';
 
 class AlarmSession extends ChangeNotifier {
   AlarmSession({required AlarmLogRepository logs, this.onAlarmStateChanged})
-    : _logs = logs;
+    : _logs = logs, _stop = Alarm.stop;
+
+  @visibleForTesting
+  AlarmSession.forTest(this._logs, this._activeAlarm, this._stop)
+      : onAlarmStateChanged = null;
+
+  final Future<bool> Function(int) _stop;
 
   final AlarmLogRepository _logs;
 
@@ -145,7 +151,7 @@ class AlarmSession extends ChangeNotifier {
         }
       }
       _expectedStopId = alarm.id;
-      final stopped = await Alarm.stop(alarm.id);
+      final stopped = await _stop(alarm.id);
       if (!stopped) {
         _expectedStopId = null;
         return false;

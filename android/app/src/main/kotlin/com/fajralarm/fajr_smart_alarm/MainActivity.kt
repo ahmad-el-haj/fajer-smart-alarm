@@ -9,6 +9,16 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    override fun provideFlutterEngine(context: android.content.Context): FlutterEngine =
+        Renewal.acquire(context, true)
+
+    override fun shouldDestroyEngineWithHost() = false
+
+    override fun onDestroy() {
+        super.onDestroy()
+        Renewal.release(true)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 

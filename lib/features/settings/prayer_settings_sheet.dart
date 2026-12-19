@@ -32,7 +32,7 @@ class _PrayerSettingsSheet extends StatelessWidget {
             ),
             const SizedBox(height: 6),
             Text(
-              'اختر الطريقة المعتمدة في منطقتك. يُختار افتراضياً حسب الدولة عند تحديد الموقع.',
+              'اختر الطريقة المعتمدة في منطقتك. لن تتغيّر الطريقة تلقائياً عند تغيير الموقع.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 20),
@@ -50,6 +50,16 @@ class _PrayerSettingsSheet extends StatelessWidget {
                   .toList(),
               onChanged: (value) {
                 if (value != null) controller.setCalculationMethod(value);
+              },
+            ),
+            const SizedBox(height: 14),
+            DropdownButtonFormField<int>(
+              initialValue: settings.adjustment,
+              decoration: const InputDecoration(labelText: 'تعديل الفجر بالدقائق'),
+              items: [for (var i = -30; i <= 30; i++)
+                DropdownMenuItem(value: i, child: Text(i == 0 ? 'بلا تعديل' : '$i د'))],
+              onChanged: (value) {
+                if (value != null) controller.adjustFajr(value);
               },
             ),
             const SizedBox(height: 14),
@@ -84,7 +94,7 @@ class _PrayerSettingsSheet extends StatelessWidget {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'في خطوط العرض المرتفعة تُطبّق قاعدة آمنة تمنع زوايا الشفق المستحيلة. تبقى الطريقة قابلاً للتغيير.',
+                      'عند خط عرض ٤٨° فأعلى شمالاً أو جنوباً نستخدم تقدير سُبع الليل. إذا تعذّر تحديد الشروق لن نعرض موعداً غير موثوق.',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ),

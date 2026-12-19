@@ -162,6 +162,7 @@ class AppSettings {
     this.alarmEnabled = false,
     this.preFajrReminderEnabled = false,
     this.challengeType = ChallengeType.steps,
+    this.adjustment = 0,
     this.targetSteps = 20,
     this.qrPayload,
     this.calculationMethod = CalculationMethodChoice.muslimWorldLeague,
@@ -173,6 +174,7 @@ class AppSettings {
   final bool alarmEnabled;
   final bool preFajrReminderEnabled;
   final ChallengeType challengeType;
+  final int adjustment;
   final int targetSteps;
   final String? qrPayload;
   final CalculationMethodChoice calculationMethod;
@@ -191,6 +193,7 @@ class AppSettings {
     bool? alarmEnabled,
     bool? preFajrReminderEnabled,
     ChallengeType? challengeType,
+    int? adjustment,
     int? targetSteps,
     String? qrPayload,
     bool clearQrPayload = false,
@@ -204,6 +207,7 @@ class AppSettings {
       preFajrReminderEnabled:
           preFajrReminderEnabled ?? this.preFajrReminderEnabled,
       challengeType: challengeType ?? this.challengeType,
+      adjustment: (adjustment ?? this.adjustment).clamp(-30, 30),
       targetSteps: (targetSteps ?? this.targetSteps).clamp(10, 50),
       qrPayload: clearQrPayload ? null : (qrPayload ?? this.qrPayload),
       calculationMethod: calculationMethod ?? this.calculationMethod,
@@ -234,6 +238,7 @@ class AppSettings {
     'alarmEnabled': alarmEnabled,
     'preFajrReminderEnabled': preFajrReminderEnabled,
     'challengeType': challengeType.storageKey,
+    'adjustment': adjustment,
     'targetSteps': safeTargetSteps,
     'qrPayload': normalizedQrPayload,
     'calculationMethod': calculationMethod.storageKey,
@@ -256,6 +261,7 @@ class AppSettings {
       challengeType: ChallengeType.fromStorage(
         _readString(json['challengeType']),
       ),
+      adjustment: int.tryParse('${json['adjustment']}')?.clamp(-30, 30) ?? 0,
       targetSteps: (rawSteps is num ? rawSteps.round() : 20).clamp(10, 50),
       qrPayload: _readString(rawQrPayload)?.trim(),
       calculationMethod: CalculationMethodChoice.fromStorage(

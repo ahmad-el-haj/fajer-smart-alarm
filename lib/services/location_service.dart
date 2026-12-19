@@ -33,6 +33,40 @@ class LocationException implements Exception {
   };
 }
 
+Future<void> ensureGpsAccess({
+  required Future<LocationPermission> Function() check,
+  required Future<LocationPermission> Function() request,
+  required Future<bool> Function() enabled,
+}) async {
+  var permission = await check();
+  if (permission == LocationPermission.denied) permission = await request();
+  if (permission == LocationPermission.deniedForever) {
+    throw const LocationException(LocationFailureKind.permissionDeniedForever);
+  }
+  if (permission != LocationPermission.always && permission != LocationPermission.whileInUse) {
+    throw const LocationException(LocationFailureKind.permissionDenied);
+  }
+  if (!await enabled()) {
+    throw const LocationException(LocationFailureKind.servicesDisabled);
+  }
+}
+
+bool freshFix(DateTime timestamp, DateTime now) {
+  final age = now.difference(timestamp);
+  return age >= const Duration(seconds: -10) && age <= const Duration(minutes: 2);
+}
+
+bool approximateFix(double accuracy, LocationAccuracyStatus status) =>
+    accuracy > 500 || status == LocationAccuracyStatus.reduced;
+
+Future<T> readFix<T>(Future<T> Function() read) async {
+  try {
+    return await read().timeout(const Duration(seconds: 22));
+  } on TimeoutException {
+    throw const LocationException(LocationFailureKind.timeout);
+  }
+}
+
 class LocationService {
   LocationService({Geocoding? geocoding})
     : _geocoding = geocoding ?? Geocoding();
@@ -41,32 +75,30 @@ class LocationService {
 
   Future<AppLocation> acquireCurrentLocation() async {
     try {
-      var permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-      }
-      if (permission == LocationPermission.deniedForever) {
-        throw const LocationException(
-          LocationFailureKind.permissionDeniedForever,
-        );
-      }
-      if (permission == LocationPermission.denied) {
-        throw const LocationException(LocationFailureKind.permissionDenied);
-      }
+      await ensureGpsAccess(
+        check: Geolocator.checkPermission,
+        request: Geolocator.requestPermission,
+        enabled: Geolocator.isLocationServiceEnabled,
+      );
 
-      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
-      if (!serviceEnabled) {
-        throw const LocationException(LocationFailureKind.servicesDisabled);
-      }
-
-      final position = await Geolocator.getCurrentPosition(
+      final position = await readFix(() => Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
           accuracy: LocationAccuracy.high,
           timeLimit: Duration(seconds: 20),
         ),
-      );
+      ));
 
+      if (!freshFix(position.timestamp, DateTime.now())) {
+        throw const LocationException(LocationFailureKind.timeout);
+      }
+      var approximate = position.accuracy > 500;
+      try {
+        approximate = approximateFix(position.accuracy, await Geolocator.getLocationAccuracy());
+      } on Object {
+        // The accuracy estimate remains usable on older providers.
+      }
       final fallback = AppLocation(
+        approximate: approximate,
         latitude: position.latitude,
         longitude: position.longitude,
         cityLabel: 'موقعك الحالي',
@@ -97,6 +129,7 @@ class LocationService {
         ]);
         return fallback.copyWith(
           cityLabel: city ?? fallback.cityLabel,
+          region: place.administrativeArea ?? '',
           countryCode: place.isoCountryCode?.toUpperCase() ?? '',
           countryName: place.country ?? '',
         );

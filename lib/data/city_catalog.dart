@@ -13,6 +13,7 @@ class CityCatalog {
       cityLabel: 'بيروت',
       countryCode: 'LB',
       countryName: 'لبنان',
+      zone: 'Asia/Beirut',
       source: LocationSource.bundledCity,
     ),
     AppLocation(
@@ -21,6 +22,7 @@ class CityCatalog {
       cityLabel: 'دمشق',
       countryCode: 'SY',
       countryName: 'سوريا',
+      zone: 'Asia/Damascus',
       source: LocationSource.bundledCity,
     ),
     AppLocation(
@@ -29,6 +31,7 @@ class CityCatalog {
       cityLabel: 'عمّان',
       countryCode: 'JO',
       countryName: 'الأردن',
+      zone: 'Asia/Amman',
       source: LocationSource.bundledCity,
     ),
     AppLocation(
@@ -37,6 +40,7 @@ class CityCatalog {
       cityLabel: 'القدس',
       countryCode: 'PS',
       countryName: 'فلسطين',
+      zone: 'Asia/Jerusalem',
       source: LocationSource.bundledCity,
     ),
     AppLocation(
@@ -45,6 +49,7 @@ class CityCatalog {
       cityLabel: 'القاهرة',
       countryCode: 'EG',
       countryName: 'مصر',
+      zone: 'Africa/Cairo',
       source: LocationSource.bundledCity,
     ),
     AppLocation(
@@ -53,6 +58,7 @@ class CityCatalog {
       cityLabel: 'بغداد',
       countryCode: 'IQ',
       countryName: 'العراق',
+      zone: 'Asia/Baghdad',
       source: LocationSource.bundledCity,
     ),
     AppLocation(
@@ -61,6 +67,7 @@ class CityCatalog {
       cityLabel: 'الرياض',
       countryCode: 'SA',
       countryName: 'السعودية',
+      zone: 'Asia/Riyadh',
       source: LocationSource.bundledCity,
     ),
     AppLocation(
@@ -69,6 +76,7 @@ class CityCatalog {
       cityLabel: 'جدة',
       countryCode: 'SA',
       countryName: 'السعودية',
+      zone: 'Asia/Riyadh',
       source: LocationSource.bundledCity,
     ),
     AppLocation(
@@ -77,6 +85,7 @@ class CityCatalog {
       cityLabel: 'دبي',
       countryCode: 'AE',
       countryName: 'الإمارات',
+      zone: 'Asia/Dubai',
       source: LocationSource.bundledCity,
     ),
     AppLocation(
@@ -85,6 +94,7 @@ class CityCatalog {
       cityLabel: 'الدوحة',
       countryCode: 'QA',
       countryName: 'قطر',
+      zone: 'Asia/Qatar',
       source: LocationSource.bundledCity,
     ),
     AppLocation(
@@ -93,6 +103,7 @@ class CityCatalog {
       cityLabel: 'الكويت',
       countryCode: 'KW',
       countryName: 'الكويت',
+      zone: 'Asia/Kuwait',
       source: LocationSource.bundledCity,
     ),
     AppLocation(
@@ -101,6 +112,7 @@ class CityCatalog {
       cityLabel: 'مسقط',
       countryCode: 'OM',
       countryName: 'عُمان',
+      zone: 'Asia/Muscat',
       source: LocationSource.bundledCity,
     ),
     AppLocation(
@@ -109,6 +121,7 @@ class CityCatalog {
       cityLabel: 'الدار البيضاء',
       countryCode: 'MA',
       countryName: 'المغرب',
+      zone: 'Africa/Casablanca',
       source: LocationSource.bundledCity,
     ),
     AppLocation(
@@ -117,6 +130,7 @@ class CityCatalog {
       cityLabel: 'الجزائر',
       countryCode: 'DZ',
       countryName: 'الجزائر',
+      zone: 'Africa/Algiers',
       source: LocationSource.bundledCity,
     ),
     AppLocation(
@@ -125,6 +139,7 @@ class CityCatalog {
       cityLabel: 'تونس',
       countryCode: 'TN',
       countryName: 'تونس',
+      zone: 'Africa/Tunis',
       source: LocationSource.bundledCity,
     ),
     AppLocation(
@@ -133,6 +148,7 @@ class CityCatalog {
       cityLabel: 'طرابلس',
       countryCode: 'LY',
       countryName: 'ليبيا',
+      zone: 'Africa/Tripoli',
       source: LocationSource.bundledCity,
     ),
     AppLocation(
@@ -141,6 +157,7 @@ class CityCatalog {
       cityLabel: 'الخرطوم',
       countryCode: 'SD',
       countryName: 'السودان',
+      zone: 'Africa/Khartoum',
       source: LocationSource.bundledCity,
     ),
     AppLocation(
@@ -149,6 +166,7 @@ class CityCatalog {
       cityLabel: 'صنعاء',
       countryCode: 'YE',
       countryName: 'اليمن',
+      zone: 'Asia/Aden',
       source: LocationSource.bundledCity,
     ),
     AppLocation(
@@ -157,6 +175,7 @@ class CityCatalog {
       cityLabel: 'إسطنبول',
       countryCode: 'TR',
       countryName: 'تركيا',
+      zone: 'Europe/Istanbul',
       source: LocationSource.bundledCity,
     ),
     AppLocation(
@@ -165,6 +184,7 @@ class CityCatalog {
       cityLabel: 'لندن',
       countryCode: 'GB',
       countryName: 'المملكة المتحدة',
+      zone: 'Europe/London',
       source: LocationSource.bundledCity,
     ),
     AppLocation(
@@ -173,6 +193,7 @@ class CityCatalog {
       cityLabel: 'باريس',
       countryCode: 'FR',
       countryName: 'فرنسا',
+      zone: 'Europe/Paris',
       source: LocationSource.bundledCity,
     ),
     AppLocation(
@@ -181,6 +202,7 @@ class CityCatalog {
       cityLabel: 'نيويورك',
       countryCode: 'US',
       countryName: 'الولايات المتحدة',
+      zone: 'America/New_York',
       source: LocationSource.bundledCity,
     ),
     AppLocation(
@@ -189,9 +211,49 @@ class CityCatalog {
       cityLabel: 'كوالالمبور',
       countryCode: 'MY',
       countryName: 'ماليزيا',
+      zone: 'Asia/Kuala_Lumpur',
       source: LocationSource.bundledCity,
     ),
+    AppLocation(
+      latitude: 33.56, longitude: 35.375, cityLabel: 'صيدا',
+      countryCode: 'LB', countryName: 'لبنان', region: 'الجنوب',
+      zone: 'Asia/Beirut', source: LocationSource.bundledCity,
+    ),
+    AppLocation(
+      latitude: 33.27, longitude: 35.203, cityLabel: 'صور',
+      countryCode: 'LB', countryName: 'لبنان', region: 'الجنوب',
+      zone: 'Asia/Beirut', source: LocationSource.bundledCity,
+    ),
+    AppLocation(
+      latitude: 34.436, longitude: 35.849, cityLabel: 'طرابلس لبنان',
+      countryCode: 'LB', countryName: 'لبنان', region: 'الشمال',
+      zone: 'Asia/Beirut', source: LocationSource.bundledCity,
+    ),
+    AppLocation(
+      latitude: 34.006, longitude: 36.211, cityLabel: 'بعلبك',
+      countryCode: 'LB', countryName: 'لبنان', region: 'بعلبك الهرمل',
+      zone: 'Asia/Beirut', source: LocationSource.bundledCity,
+    ),
+    AppLocation(
+      latitude: 21.4225, longitude: 39.8262, cityLabel: 'مكة',
+      countryCode: 'SA', countryName: 'السعودية', region: 'مكة',
+      zone: 'Asia/Riyadh', source: LocationSource.bundledCity,
+    ),
+    AppLocation(
+      latitude: 24.467, longitude: 39.611, cityLabel: 'المدينة المنورة',
+      countryCode: 'SA', countryName: 'السعودية', region: 'المدينة',
+      zone: 'Asia/Riyadh', source: LocationSource.bundledCity,
+    ),
   ];
+
+  static const _aliases = {
+    'بيروت': 'beirut beyrouth lebanon', 'الرياض': 'riyadh saudi arabia',
+    'جدة': 'jeddah', 'دبي': 'dubai', 'لندن': 'london uk england',
+    'باريس': 'paris france', 'صيدا': 'sidon saida lebanon',
+    'صور': 'tyre sour lebanon', 'بعلبك': 'baalbek lebanon',
+    'طرابلس لبنان': 'tripoli lebanon', 'مكة': 'makkah mecca',
+    'المدينة المنورة': 'madinah medina',
+  };
 
   static List<AppLocation> search(String query) {
     final normalized = query.trim();
@@ -200,6 +262,7 @@ class CityCatalog {
         .where(
           (city) =>
               city.cityLabel.contains(normalized) ||
+              (_aliases[city.cityLabel]?.contains(normalized.toLowerCase()) ?? false) ||
               city.countryName.contains(normalized) ||
               city.countryCode.toLowerCase() == normalized.toLowerCase(),
         )
